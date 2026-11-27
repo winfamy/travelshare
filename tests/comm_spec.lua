@@ -1,0 +1,419 @@
+-- Simulated end-to-end test of Core + Cache + Comm against a stubbed WoW API.
+-- Run from the repo root: lua tests/comm_spec.lua  (or python tests/run.py)
+
+local pass, fail = 0, 0
+local function check(name, cond, detail)
+    if cond then pass = pass + 1 else fail = fail + 1; print("FAIL: " .. name .. (detail and (" - " .. tostring(detail)) or "")) end
+end
+
+-------------------------------------------------------------------------------
+-- WoW API stubs
+-------------------------------------------------------------------------------
+local clock = 1000000
+function time() return math.floor(clock) end
+function GetTime() return clock end
+
+local frames = {}
+local frameMT = { __index = function() return function() end end }
+function CreateFrame()
+    local f = { scripts = {}, events = {} }
+    f.SetScript = function(self, k, fn) self.scripts[k] = fn end
+    f.RegisterEvent = function(self, e) self.events[e] = true end
+    setmetatable(f, frameMT)
+    frames[#frames + 1] = f
+    return f
+end
+local function fire(event, ...)
+    for _, f in ipairs(frames) do
+        if f.events[event] and f.scripts.OnEvent then f.scripts.OnEvent(f, event, ...) end
+    end
+end
+
+local timers, tickers = {}, {}
+C_Timer = {
+    After = function(_, fn) timers[#timers + 1] = fn end,
+    NewTicker = function(interval, fn)
+        local t = { fn = fn, interval = interval }
+        t.Cancel = function() t.cancelled = true end
+        tickers[#tickers + 1] = t
+        return t
+    end,
+}
+-- Runs pending timers and the (fast) send-queue ticker until idle; long housekeeping
+-- tickers are ignored. Each step advances the clock one second.
+local function runTimers()
+    for _ = 1, 50 do
+        local pending = timers; timers = {}
+        for _, fn in ipairs(pending) do fn() end
+        local busy = false
+        for _, t in ipairs(tickers) do
+            if not t.cancelled and t.interval < 5 then busy = true end
+        end
+        if not busy and #timers == 0 then break end
+        clock = clock + 1
+        for _, t in ipairs(tickers) do if not t.cancelled and t.interval < 5 then t.fn() end end
+    end
+end
+
+local sentAddon, sentChat = {}, {}
+C_ChatInfo = {
+    RegisterAddonMessagePrefix = function() return true end,
+    SendAddonMessage = function(prefix, msg, chan)
+        assert(#msg <= 255, "addon message too long: " .. #msg)
+        sentAddon[#sentAddon + 1] = { prefix = prefix, msg = msg, chan = chan }
+        return 0
+    end,
+}
+function SendChatMessage(msg, chan)
+    assert(#msg <= 255, "chat message too long")
+    sentChat[#sentChat + 1] = { msg = msg, chan = chan }
+end
+C_AddOns = { GetAddOnMetadata = function() return "test" end }
+C_Map = { GetBestMapForUnit = function() return 1454 end } -- Orgrimmar
+function GetNormalizedRealmName() return "Realm" end
+function UnitName() return "Me" end
+function UnitClass() return "Mage", "MAGE" end
+function Ambiguate(n) return (n:match("^[^-]+")) end
+function GetPlayerInfoByGUID(guid) return guid, guid end -- tests pass the class token as the GUID
+function GetRealZoneText() return "Orgrimmar" end
+function IsInGuild() return true end
+function wipe(t) for k in pairs(t) do t[k] = nil end return t end
+function geterrorhandler() return function(e) error(e) end end
+SlashCmdList = {}
+TRADE = "Trade"
+print = print
+
+-------------------------------------------------------------------------------
+-- Load the addon
+-------------------------------------------------------------------------------
+local ns = {}
+-- Channel stubs
+local joinedChannels, nextChannelId, chatFrameChannels = {}, 5, {}
+function GetChannelName(name) return joinedChannels[name:lower()] or 0 end
+local function notice(kind, name)
+    fire("CHAT_MSG_CHANNEL_NOTICE", kind, "", "", "5. " .. name, "", "", 0, 5, name)
+end
+function JoinPermanentChannel(name)
+    if not joinedChannels[name] then
+        joinedChannels[name] = nextChannelId; nextChannelId = nextChannelId + 1
+        notice("YOU_JOINED", name)
+    end
+end
+function LeaveChannelByName(name)
+    if joinedChannels[name] then joinedChannels[name] = nil; notice("YOU_LEFT", name) end
+end
+DEFAULT_CHAT_FRAME = {
+    GetID = function() return 1 end,
+    AddChannel = function(_, n) chatFrameChannels[n] = true end,
+    RemoveChannel = function(_, n) chatFrameChannels[n] = nil end,
+}
+ChatFrame1 = DEFAULT_CHAT_FRAME
+NUM_CHAT_WINDOWS = 1
+
+for _, file in ipairs({ "Locations.lua", "Parser.lua", "Core.lua", "Cache.lua", "Requests.lua", "Comm.lua", "Channels.lua" }) do
+    assert(loadfile("TravelShare/" .. file))("TravelShare", ns)
+end
+ns.UI = { Toggle = function() end, UpdateMinimapButton = function() end }
+
+TravelShareDB = { settings = { requireClass = true, ttl = 900 } } -- saved by 0.3.0
+fire("ADDON_LOADED", "TravelShare")
+check("class check migrated off", TravelShareDB.settings.requireClass == false and TravelShareDB.migrations.classCheckOff)
+TravelShareDB.settings.requireClass = true -- the rest of this spec runs with the check on
+fire("PLAYER_LOGIN")
+runTimers()
+sentAddon = {} -- drop the login sync request
+
+local function trade(text, sender, class)
+    fire("CHAT_MSG_CHANNEL", text, sender, "", "2. Trade - City", "", "", 2, 2, "Trade", 0, 1, class)
+end
+local function addonFrom(sender, msg) fire("CHAT_MSG_ADDON", "TravelShare", msg, "GUILD", sender) end
+
+-------------------------------------------------------------------------------
+-- 1. Local sighting is cached and broadcast
+-------------------------------------------------------------------------------
+trade("WTS portals to SW, IF and Darn 2g each, pst", "Bobmage", "MAGE")
+local e = ns.Cache:Get("Bobmage-Realm", "portal")
+check("cached local sighting", e ~= nil)
+check("source is me", e and e.source == "Me-Realm", e and e.source)
+check("price", e and e.price == 20000, e and e.price)
+check("city", e and e.city == "Orgrimmar", e and e.city)
+runTimers()
+check("broadcast once", #sentAddon == 1, #sentAddon)
+local announce = sentAddon[1] and sentAddon[1].msg
+check("announce type", announce and announce:sub(1, 2) == "A\t", announce)
+check("guild channel", sentAddon[1] and sentAddon[1].chan == "GUILD")
+
+-- Repeat ad within the re-announce window: no new broadcast.
+clock = clock + 20
+trade("WTS portals to SW, IF and Darn 2g each, pst", "Bobmage", "MAGE")
+runTimers()
+check("no re-broadcast within window", #sentAddon == 1, #sentAddon)
+
+-- Changed price: broadcast immediately.
+clock = clock + 5
+trade("WTS portals to SW, IF and Darn 1g each, pst", "Bobmage", "MAGE")
+runTimers()
+check("re-broadcast on change", #sentAddon == 2, #sentAddon)
+
+-- Buyers / wrong class are ignored.
+trade("LF port to UC", "Grunt", "WARRIOR")
+trade("WTS summons BRD", "Notalock", "MAGE")
+check("buyer ignored", ns.Cache:Get("Grunt-Realm", "portal") == nil)
+check("class mismatch ignored", ns.Cache:Get("Notalock-Realm", "summon") == nil)
+
+-------------------------------------------------------------------------------
+-- 2. Remote announce: decoded with attribution
+-------------------------------------------------------------------------------
+local wire = sentAddon[2].msg
+wipe(ns.db.cache)
+clock = clock + 3
+addonFrom("Ann-Realm", wire)
+local r = ns.Cache:Get("Bobmage-Realm", "portal")
+check("remote cached", r ~= nil)
+check("remote dests", r and table.concat(r.dests, ",") == "SW,IF,DARN", r and table.concat(r.dests, ","))
+check("remote price", r and r.price == 10000, r and r.price)
+check("remote source kept", r and r.source == "Me-Realm", r and r.source)
+check("relayedBy recorded", r and r.relayedBy == "Ann-Realm", r and r.relayedBy)
+local wireAge = tonumber(wire:match("^A\t1\t[^\t]*\t[^\t]*\t[^\t]*\t[^\t]*\t(%d+)"))
+check("age preserved", r and wireAge and (time() - r.seenAt) == wireAge, r and (time() - r.seenAt))
+check("msg preserved", r and r.msg:find("1g each", 1, true) ~= nil, r and r.msg)
+
+-- Older duplicate is ignored.
+check("stale relay rejected", ns.Cache:Upsert({ seller = "Bobmage-Realm", kind = "portal", dests = {}, seenAt = r.seenAt - 100, source = "X-Realm" }, false, "X-Realm") == false)
+
+-- Our own echo is ignored.
+local before = #sentAddon
+addonFrom("Me-Realm", "Q\t1")
+runTimers()
+check("own messages ignored", #sentAddon == before)
+
+-------------------------------------------------------------------------------
+-- 3. Sync request -> response
+-------------------------------------------------------------------------------
+trade("Summons to BRD 5g, inv me", "Lockgirl", "WARLOCK")
+runTimers()
+sentAddon = {}
+clock = clock + 60 -- past the heard window
+addonFrom("Newguy-Realm", "Q\t1")
+runTimers()
+local kinds = {}
+for _, m in ipairs(sentAddon) do kinds[#kinds + 1] = m.msg:sub(1, 1) end
+check("sync answered with entries", #sentAddon == 2, table.concat(kinds, ","))
+
+-- A second request right away is rate limited.
+sentAddon = {}
+addonFrom("Other-Realm", "Q\t1")
+runTimers()
+check("sync response cooldown", #sentAddon == 0, #sentAddon)
+
+-- Entries another responder just sent are not re-sent.
+clock = clock + 30
+local lock = ns.Cache:Get("Lockgirl-Realm", "summon")
+addonFrom("Fast-Realm", ("A\t1\tLockgirl-Realm\tWARLOCK\ts\tBRD\t%d\t50000\t5g\tOrgrimmar\tT\tFast-Realm\tSummons to BRD 5g"):format(time() - lock.seenAt))
+addonFrom("Asker-Realm", "Q\t1")
+runTimers()
+local resent = false
+for _, m in ipairs(sentAddon) do if m.msg:find("Lockgirl", 1, true) then resent = true end end
+check("suppressed duplicate in sync response", not resent)
+
+-------------------------------------------------------------------------------
+-- 4. Closing
+-------------------------------------------------------------------------------
+sentAddon = {}
+clock = clock + 5
+trade("done porting for tonight, thanks all!", "Bobmage", "MAGE")
+check("closed locally", ns.Cache:Get("Bobmage-Realm", "portal") == nil)
+runTimers()
+check("close broadcast", sentAddon[1] and sentAddon[1].msg:sub(1, 2) == "R\t", sentAddon[1] and sentAddon[1].msg)
+-- Old relay can't resurrect it.
+addonFrom("Ann-Realm", wire)
+check("tombstone blocks stale relay", ns.Cache:Get("Bobmage-Realm", "portal") == nil)
+
+-------------------------------------------------------------------------------
+-- 5. Guild chat post + auto-reply election
+-------------------------------------------------------------------------------
+for i = 1, 30 do
+    trade(("WTS ports to UC %dg"):format(i), "Mage" .. string.char(64 + i), "MAGE")
+end
+local function chatText() local t = {} for _, c in ipairs(sentChat) do t[#t + 1] = c.msg end return table.concat(t, " || ") end
+sentChat = {}
+for i = 1, 30 do
+    trade(("WTS summons to ZG %dg"):format(i), "Lock" .. string.char(64 + i), "WARLOCK")
+end
+clock = clock + 100
+ns.Comm:PostToGuild(nil)
+check("posted to guild", #sentChat >= 1 and #sentChat <= 3, #sentChat)
+check("post tagged", sentChat[1] and sentChat[1].msg:sub(1, 13) == "[TravelShare]", sentChat[1] and sentChat[1].msg)
+check("cheapest first", sentChat[1] and sentChat[1].msg:find("Summons: LockA %(ZG%) 1g") ~= nil, sentChat[1] and sentChat[1].msg)
+check("no portals in guild post", not chatText():find("Mage") and not chatText():find("Portal"), chatText())
+sentChat = {}
+clock = clock + 100
+ns.Comm:PostToGuild("portal")
+check("/ts post portal refused", #sentChat == 0, chatText())
+
+sentChat = {}
+ns.db.settings.autoReply = true
+clock = clock + 100
+fire("CHAT_MSG_GUILD", "!ports", "Asker-Realm")
+runTimers()
+check("!ports gets no reply", #sentChat == 0, chatText())
+fire("CHAT_MSG_GUILD", "!summons", "Asker-Realm")
+fire("CHAT_MSG_GUILD", "[TravelShare] Summons: someone else answered", "Fast-Realm")
+runTimers()
+check("auto-reply suppressed when someone else answered", #sentChat == 0, #sentChat)
+fire("CHAT_MSG_GUILD", "!travel", "Asker-Realm")
+runTimers()
+check("auto-reply sent", #sentChat >= 1, #sentChat)
+do
+    local saved = sentChat
+    sentChat = {}
+    clock = clock + 100
+    local e = { seller = "Linklock-Realm", kind = "summon", dests = { "BRD" }, price = 20000, priceText = "2g",
+        seenAt = time() - 60, msg = "WTS summons to BRD 2g |cff0070dd|Hitem:1234::::|h[Shiny Rock]|h|r pst" }
+    check("share listing", ns.Comm:ShareListing(e) and #sentChat == 1, chatText())
+    local m = sentChat[1] and sentChat[1].msg or ""
+    check("share text", m:find('^%[TravelShare%] Summon: Linklock %(BRD%) 2g') and m:find('"WTS summons to BRD 2g %[Shiny Rock%] pst"$')
+        and not m:find("|", 1, true), m)
+    check("share repeat blocked", not ns.Comm:ShareListing(e) and #sentChat == 1)
+    clock = clock + 31
+    check("share again later", ns.Comm:ShareListing(e) and #sentChat == 2)
+    check("share portal refused", not ns.Comm:ShareListing({ seller = "M-Realm", kind = "portal", dests = { "UC" }, seenAt = time() }))
+    sentChat = saved
+end
+check("auto-reply has summons only",chatText():find("Summons:") and not chatText():find("Mage"), chatText())
+
+-------------------------------------------------------------------------------
+-- 5b. /join summon(s) channels are monitored anywhere
+-------------------------------------------------------------------------------
+do
+    local realMap = C_Map.GetBestMapForUnit
+    C_Map.GetBestMapForUnit = function() return 1448 end -- Felwood, not a capital
+    local realZone = GetRealZoneText
+    GetRealZoneText = function() return "Felwood" end
+    local function custom(text, sender, class, baseName, displayName)
+        fire("CHAT_MSG_CHANNEL", text, sender, "", displayName or "5. Summons", "", "", 0, 5, baseName, 0, 1, class)
+    end
+    check("not in a capital", ns.CurrentCity() == nil)
+    fire("CHAT_MSG_YELL", "WTS ports to SW 1g", "Outsidemage-Realm", "", "", "", "", 0, 0, "", 0, 1, "MAGE")
+    check("portals ignored outside capitals", ns.Cache:Get("Outsidemage-Realm", "portal") == nil)
+    fire("CHAT_MSG_YELL", "WTS summons to Felwood 1g", "Yelllock-Realm", "", "", "", "", 0, 0, "", 0, 1, "WARLOCK")
+    local y = ns.Cache:Get("Yelllock-Realm", "summon")
+    check("summons from yell recorded anywhere", y ~= nil and y.city == "Felwood", y and y.city)
+    trade("WTS ports to SW 1g", "Trademage", "MAGE")
+    check("trade counts as a capital", ns.Cache:Get("Trademage-Realm", "portal") ~= nil)
+
+    custom("WTS summons to BRD 3g pst", "Fieldlock", "WARLOCK", "Summons")
+    local s = ns.Cache:Get("Fieldlock-Realm", "summon")
+    check("summons channel recorded outside city", s ~= nil)
+    check("summons channel code", s and s.channel == "C", s and s.channel)
+    check("no city for global channel", s and s.city == nil, s and s.city)
+
+    custom("summons to MC 5g, inv", "Otherlock", "WARLOCK", "summon")
+    check("summon channel recorded", ns.Cache:Get("Otherlock-Realm", "summon") ~= nil)
+
+    custom("WTS summons to ZG 2g", "Namelesslock", "WARLOCK", "", "7. Summon")
+    check("display-name fallback", ns.Cache:Get("Namelesslock-Realm", "summon") ~= nil)
+
+    custom("WTS summons to ZG 2g", "Randomlock", "WARLOCK", "LookingForGroup")
+    local o = ns.Cache:Get("Randomlock-Realm", "summon")
+    check("summons from any channel recorded", o ~= nil and o.channel == "O", o and o.channel)
+    custom("WTS port to Org from any inn pst", "Lfgmage", "MAGE", "LookingForGroup")
+    check("portals from other channels need a capital", ns.Cache:Get("Lfgmage-Realm", "portal") == nil)
+    ns.db.settings.channels.other = false
+    custom("WTS summons to ZG 2g", "Offother", "WARLOCK", "General")
+    check("other channels can be toggled off", ns.Cache:Get("Offother-Realm", "summon") == nil)
+    ns.db.settings.channels.other = true
+
+    ns.db.settings.channels.summon = false
+    custom("WTS summons to AQ 2g", "Offlock", "WARLOCK", "summons")
+    check("summon channel can be toggled off", ns.Cache:Get("Offlock-Realm", "summon") == nil)
+    ns.db.settings.channels.summon = true
+    C_Map.GetBestMapForUnit = realMap
+    GetRealZoneText = realZone
+    -- An unfamiliar map id still counts as a capital when the zone name matches.
+    C_Map.GetBestMapForUnit = function() return 99999 end
+    local _, cityName = ns.CurrentCity()
+    check("city from zone name", cityName == "Orgrimmar", cityName)
+    C_Map.GetBestMapForUnit = realMap
+end
+
+-------------------------------------------------------------------------------
+-- 5c. Auto-join summon channels
+-------------------------------------------------------------------------------
+do
+    local CH = ns.Channels
+    check("auto-join off by default", ns.db.settings.autoJoin == false)
+    -- A channel the player joined themselves.
+    JoinPermanentChannel("summon")
+    CH:SetAutoJoin(true)
+    runTimers()
+    check("joined summons", GetChannelName("summons") > 0)
+    check("summon still joined", GetChannelName("summon") > 0)
+    check("only summons marked ours", ns.db.settings.joinedByUs.summons and not ns.db.settings.joinedByUs.summon)
+    check("shown in chat", chatFrameChannels.summons == true)
+
+    CH:SetShowInChat(false)
+    check("hidden from chat", chatFrameChannels.summons == nil and chatFrameChannels.summon == nil)
+    CH:SetShowInChat(true)
+
+    -- Player types /leave summons: respected, not rejoined.
+    LeaveChannelByName("summons")
+    check("manual leave remembered", ns.db.settings.leftManually.summons == true)
+    CH:Join()
+    runTimers()
+    check("manual leave not undone", GetChannelName("summons") == 0)
+
+    -- Re-enabling clears it and rejoins.
+    CH:SetAutoJoin(false)
+    CH:SetAutoJoin(true)
+    runTimers()
+    check("re-enable rejoins", GetChannelName("summons") > 0 and not ns.db.settings.leftManually.summons)
+
+    -- Disabling leaves only what we joined.
+    CH:SetAutoJoin(false)
+    runTimers()
+    check("left our channel", GetChannelName("summons") == 0)
+    check("kept player's own channel", GetChannelName("summon") > 0)
+    check("our leave not treated as manual", not ns.db.settings.leftManually.summons)
+
+    -- A join the client refused outside a click is retried on the next TravelShare click.
+    LeaveChannelByName("summon")
+    local realJoin = JoinPermanentChannel
+    JoinPermanentChannel = function() end -- refused (no hardware event)
+    ns.db.settings.leftManually = {}
+    ns.db.settings.autoJoin = true
+    CH:Join()
+    runTimers()
+    check("refused join leaves channels unjoined", GetChannelName("summons") == 0)
+    JoinPermanentChannel = realJoin
+    CH:OnUserClick()
+    runTimers()
+    check("retried on click", GetChannelName("summons") > 0 and GetChannelName("summon") > 0)
+    CH:SetAutoJoin(false)
+    runTimers()
+end
+
+-------------------------------------------------------------------------------
+-- 6. Secret values (modern engines) are skipped without erroring
+-------------------------------------------------------------------------------
+do
+    local SECRET = setmetatable({}, { __index = function() error("touched a secret value") end })
+    issecretvalue = function(v) return v == SECRET end
+    local ok, err = pcall(function()
+        trade(SECRET, "Hidden", "MAGE")
+        fire("CHAT_MSG_ADDON", "TravelShare", SECRET, "GUILD", "Ann-Realm")
+        fire("CHAT_MSG_GUILD", SECRET, "Ann-Realm")
+    end)
+    check("secret chat values ignored", ok, err)
+    issecretvalue = nil
+end
+
+-------------------------------------------------------------------------------
+-- 7. Expiry
+-------------------------------------------------------------------------------
+clock = clock + ns.db.settings.ttl + 1
+ns.Cache:Prune()
+check("expired entries pruned", next(ns.db.cache) == nil)
+
+print(("%d passed, %d failed"):format(pass, fail))
+if fail > 0 then os.exit(1) end

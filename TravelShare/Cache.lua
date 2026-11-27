@@ -1,0 +1,187 @@
+-- TravelShare: listing cache (persisted in TravelShareDB.cache).
+--
+-- Entry fields:
+--   seller, class, kind ("portal"|"summon"), dests {codes}, price (copper|nil), priceText,
+--   msg, seenAt (local time()), city, channel ("T"|"S"|"Y"),
+--   source    = full name of the player whose cache observed it in a city (you or a guildmate)
+--   relayedBy = full name of the guildmate who sent it to you, when different from source
+
+local _, ns = ...
+
+local Cache = {}
+ns.Cache = Cache
+
+local function key(seller, kind) return seller .. "|" .. kind end
+Cache.Key = key
+
+local function sameList(a, b)
+    if (a and #a or 0) ~= (b and #b or 0) then return false end
+    for i = 1, #(a or {}) do if a[i] ~= b[i] then return false end end
+    return true
+end
+
+function Cache:TTL() return ns.db.settings.ttl end
+
+function Cache:IsFresh(e, now)
+    return e and ((now or time()) - e.seenAt) <= self:TTL()
+end
+
+-- Insert or refresh a listing.
+--   isLocal:   observed by this client in a city
+--   relayedBy: guildmate who sent it (remote only)
+-- Returns true if the cache changed.
+function Cache:Upsert(entry, isLocal, relayedBy)
+    local now = time()
+    if not self:IsFresh(entry, now) then return false end
+    if entry.seenAt > now + 60 then entry.seenAt = now end -- clamp nonsense from clock skew
+
+    local k = key(entry.seller, entry.kind)
+    local tomb = ns.db.closed[k]
+    if tomb and entry.seenAt <= tomb then return false end
+
+    local cache = ns.db.cache
+    local old = cache[k]
+    if old then
+        -- Remote data must be strictly newer (2s slack for age rounding over the wire).
+        if not isLocal and old.seenAt >= entry.seenAt - 2 then return false end
+        if isLocal and old.seenAt > entry.seenAt then return false end
+        -- A repeat ad that omits details keeps what we already learned.
+        if (not entry.dests or #entry.dests == 0) and old.dests and #old.dests > 0 then entry.dests = old.dests end
+        if entry.price == nil and entry.priceText == nil then
+            entry.price, entry.priceText = old.price, old.priceText
+        end
+        entry.class = entry.class or old.class
+    end
+
+    entry.dests = entry.dests or {}
+    if not isLocal and relayedBy and relayedBy ~= entry.source then
+        entry.relayedBy = relayedBy
+    else
+        entry.relayedBy = nil
+    end
+
+    local isNew = old == nil
+    local detailsChanged = isNew or not sameList(old.dests, entry.dests) or old.price ~= entry.price
+        or old.priceText ~= entry.priceText
+
+    entry.lastAnnounced = old and old.lastAnnounced or nil
+    cache[k] = entry
+    if tomb then ns.db.closed[k] = nil end
+
+    ns.Fire("CACHE_CHANGED")
+    if isLocal then
+        ns.Fire("LOCAL_OBSERVED", entry, detailsChanged)
+    elseif isNew then
+        ns.Fire("REMOTE_NEW", entry)
+    end
+    return true
+end
+
+-- Seller announced they're done. kind may be nil to close both portal and summon listings.
+function Cache:Close(seller, kind, at, isLocal)
+    local kinds = kind and { kind } or { "portal", "summon" }
+    local changed = false
+    for _, kd in ipairs(kinds) do
+        local k = key(seller, kd)
+        local e = ns.db.cache[k]
+        if e and e.seenAt <= at then
+            ns.db.cache[k] = nil
+            ns.db.closed[k] = at
+            changed = true
+            if isLocal then ns.Fire("LOCAL_CLOSED", seller, kd, at) end
+        elseif not e and not isLocal then
+            -- Remember the close so stale relays don't resurrect it.
+            local t = ns.db.closed[k]
+            if not t or t < at then ns.db.closed[k] = at end
+        end
+    end
+    if changed then ns.Fire("CACHE_CHANGED") end
+    return changed
+end
+
+function Cache:Prune()
+    local now, ttl = time(), self:TTL()
+    local changed = false
+    for k, e in pairs(ns.db.cache) do
+        if type(e) ~= "table" or not e.seenAt or now - e.seenAt > ttl then
+            ns.db.cache[k] = nil
+            changed = true
+        end
+    end
+    for k, t in pairs(ns.db.closed) do
+        if now - t > ttl then ns.db.closed[k] = nil end
+    end
+    if changed then ns.Fire("CACHE_CHANGED") end
+end
+
+function Cache:Get(seller, kind) return ns.db.cache[key(seller, kind)] end
+
+-- Sorting -------------------------------------------------------------------
+
+-- Priced listings first (by price), then "tips", then unknown. Ties: most recent first.
+local function priceRank(e)
+    if e.price then return 0, e.price end
+    if e.priceText == "tips" then return 1, 0 end
+    return 2, 0
+end
+
+local comparators = {
+    price = function(a, b, asc)
+        local ra, pa = priceRank(a)
+        local rb, pb = priceRank(b)
+        if ra ~= rb then return ra < rb end
+        if pa ~= pb then if asc then return pa < pb else return pa > pb end end
+        return a.seenAt > b.seenAt
+    end,
+    seen = function(a, b, asc)
+        if a.seenAt ~= b.seenAt then if asc then return a.seenAt > b.seenAt else return a.seenAt < b.seenAt end end
+        return a.seller < b.seller
+    end,
+    seller = function(a, b, asc)
+        if a.seller ~= b.seller then if asc then return a.seller < b.seller else return a.seller > b.seller end end
+        return a.kind < b.kind
+    end,
+    kind = function(a, b, asc)
+        if a.kind ~= b.kind then -- summons before portals when ascending
+            if asc then return a.kind == "summon" else return a.kind == "portal" end
+        end
+        local ra, pa = priceRank(a)
+        local rb, pb = priceRank(b)
+        if ra ~= rb then return ra < rb end
+        return pa < pb
+    end,
+    source = function(a, b, asc)
+        local sa, sb = a.source or "", b.source or ""
+        if sa ~= sb then if asc then return sa < sb else return sa > sb end end
+        return a.seenAt > b.seenAt
+    end,
+}
+Cache.SORT_KEYS = comparators
+
+-- filter: "all" | "portal" | "summon" | "mine"
+function Cache:List(filter, sortKey, asc)
+    local now, out = time(), {}
+    local me = ns.Me()
+    for _, e in pairs(ns.db.cache) do
+        if self:IsFresh(e, now) then
+            if filter == nil or filter == "all" or e.kind == filter or (filter == "mine" and e.source == me) then
+                out[#out + 1] = e
+            end
+        end
+    end
+    local cmp = comparators[sortKey or "price"] or comparators.price
+    if asc == nil then asc = true end
+    table.sort(out, function(a, b) return cmp(a, b, asc) end)
+    return out
+end
+
+function Cache:Count()
+    local n, mine, now, me = 0, 0, time(), ns.Me()
+    for _, e in pairs(ns.db.cache) do
+        if self:IsFresh(e, now) then
+            n = n + 1
+            if e.source == me then mine = mine + 1 end
+        end
+    end
+    return n, mine
+end

@@ -1,0 +1,39 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    name: Lua specs
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install lupa (bundles Lua 5.1, same as the game client)
+        run: pip install "lupa>=2.0"
+
+      - name: Run specs
+        run: python tests/run.py
+
+      - name: Check the .toc
+        run: |
+          toc=TravelShare/TravelShare.toc
+          grep -Eq '^## Interface: [0-9]+' "$toc" || { echo "::error file=$toc::missing ## Interface"; exit 1; }
+          grep -Eq '^## Version: [0-9]+\.[0-9]+\.[0-9]+' "$toc" || { echo "::error file=$toc::missing ## Version x.y.z"; exit 1; }
+          # Every file the .toc loads must exist.
+          missing=0
+          while IFS= read -r f; do
+            f="${f%$'\r'}"
+            [ -f "TravelShare/$f" ] || { echo "::error file=$toc::lists $f, which doesn't exist"; missing=1; }
+          done < <(tr -d '\r' < "$toc" | grep -E '\.(lua|xml)$')
+          exit $missing

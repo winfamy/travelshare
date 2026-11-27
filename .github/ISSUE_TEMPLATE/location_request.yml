@@ -1,0 +1,33 @@
+name: Missing place or nickname
+description: A zone, town, dungeon or nickname that TravelShare doesn't recognise ("not said" / "No destination given").
+title: "[Location]: "
+labels: ["locations"]
+body:
+  - type: input
+    id: place
+    attributes:
+      label: Place
+      description: The real in-game name.
+      placeholder: "Mount Hyjal"
+    validations:
+      required: true
+
+  - type: input
+    id: zone
+    attributes:
+      label: Zone it's in
+      placeholder: "Mount Hyjal"
+
+  - type: input
+    id: nicknames
+    attributes:
+      label: Names people use for it in chat
+      placeholder: "hyjal, mt hyjal, hyj"
+    validations:
+      required: true
+
+  - type: textarea
+    id: message
+    attributes:
+      label: A chat message that wasn't recognised
+      placeholder: 'Trade: "LF summon hyj 2g"'

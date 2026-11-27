@@ -1,0 +1,90 @@
+name: Release
+
+# Push a tag that matches the .toc version to publish a release:
+#   git tag v0.4.1 && git push origin v0.4.1
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0 # full history and tags, for the change list
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Run specs
+        run: |
+          pip install "lupa>=2.0"
+          python tests/run.py
+
+      - name: Read versions
+        id: meta
+        run: |
+          toc=TravelShare/TravelShare.toc
+          version=$(sed -n 's/^## Version: *//p' "$toc" | tr -d '\r')
+          interface=$(sed -n 's/^## Interface: *//p' "$toc" | tr -d '\r')
+          tag="${GITHUB_REF_NAME}"
+          if [ "v${version}" != "${tag}" ]; then
+            echo "::error file=$toc::Tag ${tag} doesn't match ## Version: ${version} in the .toc"
+            exit 1
+          fi
+          echo "version=${version}" >> "$GITHUB_OUTPUT"
+          echo "interface=${interface}" >> "$GITHUB_OUTPUT"
+
+      - name: Build the add-on zip
+        id: zip
+        run: |
+          name="TravelShare-${{ steps.meta.outputs.version }}.zip"
+          mkdir -p dist
+          # The zip holds the TravelShare/ folder, ready to drop into Interface/AddOns.
+          zip -r "dist/${name}" TravelShare -x '*.DS_Store' -x '*/Thumbs.db'
+          echo "file=dist/${name}" >> "$GITHUB_OUTPUT"
+
+      - name: Write release notes from the template
+        env:
+          VERSION: ${{ steps.meta.outputs.version }}
+          INTERFACE: ${{ steps.meta.outputs.interface }}
+          REPO: ${{ github.repository }}
+        run: |
+          prev=$(git describe --tags --abbrev=0 "${GITHUB_REF_NAME}^" 2>/dev/null || true)
+          if [ -n "$prev" ]; then
+            range="${prev}..${GITHUB_REF_NAME}"
+            compare="https://github.com/${REPO}/compare/${prev}...${GITHUB_REF_NAME}"
+          else
+            range="${GITHUB_REF_NAME}"
+            compare="https://github.com/${REPO}/commits/${GITHUB_REF_NAME}"
+          fi
+          git log --no-merges --pretty='- %s (%h)' "$range" > changes.md
+          [ -s changes.md ] || echo "- No changes listed." > changes.md
+          python - <<'PY'
+          import os
+          body = open(".github/RELEASE_TEMPLATE.md", encoding="utf-8").read()
+          for key, value in {
+              "{{VERSION}}": os.environ["VERSION"],
+              "{{INTERFACE}}": os.environ["INTERFACE"],
+              "{{REPO}}": os.environ["REPO"],
+              "{{CHANGES}}": open("changes.md", encoding="utf-8").read().strip(),
+          }.items():
+              body = body.replace(key, value)
+          open("release-notes.md", "w", encoding="utf-8").write(body)
+          PY
+          echo "" >> release-notes.md
+          echo "**Full changes:** ${compare}" >> release-notes.md
+
+      - name: Publish the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "${GITHUB_REF_NAME}" "${{ steps.zip.outputs.file }}" \
+            --title "TravelShare ${{ steps.meta.outputs.version }}" \
+            --notes-file release-notes.md \
+            --verify-tag

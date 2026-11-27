@@ -1,0 +1,616 @@
+-- Smoke test: build the main and settings windows against a permissive fake frame API and
+-- exercise refreshes, sorting, filters, scrolling and every settings control.
+-- Catches nil references and bad arithmetic in UI code; it does not check visuals.
+
+local pass, fail = 0, 0
+local function check(name, cond, detail)
+    if cond then pass = pass + 1 else fail = fail + 1; print("FAIL: " .. name .. (detail and (" - " .. tostring(detail)) or "")) end
+end
+
+-------------------------------------------------------------------------------
+-- Permissive widget stub
+-------------------------------------------------------------------------------
+local allFrames = {}
+local widget
+local NUMERIC = { GetHeight = 1, GetWidth = 1, GetStringHeight = 1, GetStringWidth = 1, GetValue = 1,
+    GetEffectiveScale = 1, GetScale = 1, GetID = 1, GetFrameLevel = 1 }
+
+widget = function(kind)
+    local w = { scripts = {}, shown = true, kind = kind, events = {}, value = 0, h = 0 }
+    allFrames[#allFrames + 1] = w
+    return setmetatable(w, { __index = function(_, k)
+        -- Only method-style names (Capitalised) are API; data fields stay nil like on real frames.
+        if type(k) ~= "string" or not k:match("^%u") then return nil end
+        if k == "SetScript" then return function(self, n, f) self.scripts[n] = f end end
+        if k == "GetScript" then return function(self, n) return self.scripts[n] end end
+        if k == "HookScript" then return function(self, n, f)
+            local old = self.scripts[n]
+            self.scripts[n] = old and function(...) old(...); f(...) end or f
+        end end
+        if k == "RegisterEvent" then return function(self, e) self.events[e] = true end end
+        if k == "Show" then return function(self)
+            local was = self.shown
+            self.shown = true
+            if not was and self.scripts.OnShow then self.scripts.OnShow(self) end
+        end end
+        if k == "Hide" then return function(self) self.shown = false end end
+        if k == "IsShown" or k == "IsVisible" then return function(self) return self.shown end end
+        if k == "SetShown" then return function(self, v) if v then self:Show() else self:Hide() end end end
+        if k == "IsEnabled" then return function(self) return rawget(self, "_enabled") ~= false end end
+        if k == "SetEnabled" then return function(self, v) rawset(self, "_enabled", v and true or false) end end
+        if k == "SetHeight" then return function(self, v) self.h = v end end
+        if k == "SetSize" then return function(self, _, hh) self.h = hh end end
+        if k == "GetHeight" then return function(self) return self.h or 0 end end
+        if k == "SetValue" then return function(self, v)
+            self.value = v
+            if self.scripts.OnValueChanged then self.scripts.OnValueChanged(self, v) end
+        end end
+        if k == "GetValue" then return function(self) return self.value end end
+        if k == "GetThumbTexture" then return function(self) self._thumb = self._thumb or widget("Texture"); return self._thumb end end
+        if k == "GetPoint" then return function() return "CENTER", nil, "CENTER", 0, 0 end end
+        if k == "GetCenter" then return function() return 0, 0 end end
+        if k:match("^Create") then return function(_, ...) return widget(k) end end
+        if NUMERIC[k] then return function() return 0 end end
+        return function() end
+    end })
+end
+
+local function fire(event, ...)
+    for _, f in ipairs(allFrames) do
+        if f.events[event] and f.scripts.OnEvent then f.scripts.OnEvent(f, event, ...) end
+    end
+end
+
+-------------------------------------------------------------------------------
+-- WoW API stubs
+-------------------------------------------------------------------------------
+local clock = 2000000
+function time() return math.floor(clock) end
+function GetTime() return clock end
+function CreateFrame(kind) return widget(kind) end
+UIParent, Minimap = widget(), widget()
+C_Timer = { After = function(_, fn) fn() end, NewTicker = function() return { Cancel = function() end } end }
+C_ChatInfo = { RegisterAddonMessagePrefix = function() end, SendAddonMessage = function() return 0 end }
+C_AddOns = { GetAddOnMetadata = function() return "test" end }
+C_Map = { GetBestMapForUnit = function() return 1454 end }
+function GetNormalizedRealmName() return "Realm" end
+function UnitName() return "Me" end
+function UnitClass() return "Mage", "MAGE" end
+function Ambiguate(n) return (n:match("^[^-]+")) end
+function GetPlayerInfoByGUID(g) return g, g end
+function GetRealZoneText() return "Orgrimmar" end
+function IsInGuild() return true end
+function GetChannelName() return 0 end
+function GetCoinTextureString(c) return c .. "c" end
+function GetCursorPosition() return 0, 0 end
+function wipe(t) for k in pairs(t) do t[k] = nil end return t end
+function geterrorhandler() return function(e) error(e) end end
+function tinsert(t, v) table.insert(t, v) end
+function SendChatMessage() end
+GameTooltip = widget()
+GameTooltip_Hide = function() end
+RAID_CLASS_COLORS = { MAGE = { r = 0.4, g = 0.8, b = 1 }, WARLOCK = { r = 0.6, g = 0.5, b = 0.9 } }
+STANDARD_TEXT_FONT = "Fonts\\FRIZQT__.TTF"
+UISpecialFrames = {}
+SlashCmdList = {}
+TRADE = "Trade"
+Settings = {
+    RegisterCanvasLayoutCategory = function() return { GetID = function() return 1 end } end,
+    RegisterAddOnCategory = function() end,
+}
+
+-------------------------------------------------------------------------------
+-- Load everything listed in the TOC
+-------------------------------------------------------------------------------
+local ns = {}
+local files = {}
+for line in io.lines("TravelShare/TravelShare.toc") do
+    if line:match("%.lua%s*$") then files[#files + 1] = line:match("^%s*(.-)%s*$") end
+end
+check("toc lists files", #files >= 8, #files)
+for _, file in ipairs(files) do
+    local chunk, err = loadfile("TravelShare/" .. file)
+    check("load " .. file, chunk ~= nil, err)
+    if chunk then chunk("TravelShare", ns) end
+end
+
+local ok, err = pcall(function()
+    fire("ADDON_LOADED", "TravelShare")
+    fire("PLAYER_LOGIN")
+end)
+check("login", ok, err)
+
+-- Some listings
+local function trade(text, sender, class)
+    fire("CHAT_MSG_CHANNEL", text, sender, "", "2. Trade", "", "", 2, 2, "Trade", 0, 1, class)
+end
+for i = 1, 20 do trade(("WTS ports to SW %dg"):format(i), "Mage" .. string.char(64 + i), "MAGE") end
+trade("Summons to BRD tips", "Lockie", "WARLOCK")
+trade("Summons to MC", "Lockless", "WARLOCK")
+trade("WTS Kargath Summons 1g PST", "Badlock", "WARLOCK")
+trade("WTS summons Gadgetzan / ZF 2g", "Sandlock", "WARLOCK")
+trade("WTS summons, whisper me where", "Vaguelock", "WARLOCK")
+
+-------------------------------------------------------------------------------
+-- Folder tree (Browse)
+-------------------------------------------------------------------------------
+local function build(o)
+    o = o or {}
+    return ns.Browse.Build({ filter = o.filter or "all", region = o.region or "all", query = o.query or "",
+        sortKey = "price", sortAsc = true, collapsed = o.collapsed or {} })
+end
+local function find(rowsList, kind, label, group)
+    for i, r in ipairs(rowsList) do
+        if r.kind == kind and r.label == label and (not group or r.group == group) then return i, r end
+    end
+end
+local function entriesAfter(rowsList, i)
+    local out = {}
+    for j = i + 1, #rowsList do
+        if rowsList[j].kind ~= "entry" then break end
+        out[#out + 1] = ns.ShortName(rowsList[j].entry.seller)
+    end
+    return out
+end
+
+do
+    local t = build()
+    local gi = find(t, "group", "Eastern Kingdoms")
+    local si = find(t, "sub", "Badlands", "ek")
+    check("Kargath filed under Eastern Kingdoms > Badlands", gi and si and si > gi)
+    check("Kargath seller in Badlands folder", si and entriesAfter(t, si)[1] == "Badlock", si and table.concat(entriesAfter(t, si), ","))
+    local _, ports = find(t, "group", "Portals")
+    check("portals folder counts sellers", ports and ports.count == 20, ports and ports.count)
+    local _, sw = find(t, "sub", "Stormwind", "portal")
+    check("cheapest price on folder", sw and sw.minPrice == 10000, sw and sw.minPrice)
+    local zi = find(t, "sub", "Zul'Farrak", "dungeon")
+    local tz = find(t, "sub", "Tanaris", "kal")
+    check("multi-destination listing in both folders", zi and tz)
+    check("no-destination folder", find(t, "group", "No destination given") ~= nil)
+    -- Group order: summon folders first (Raids, Dungeons, ..., No destination), Portals last
+    local order = {}
+    for _, r in ipairs(t) do if r.kind == "group" then order[#order + 1] = r.group end end
+    check("group order", table.concat(order, ",") == "raid,dungeon,ek,kal,none,portal", table.concat(order, ","))
+
+    -- Search by town, zone, nickname, seller
+    local s1 = build({ query = "kargath" })
+    check("search town", find(s1, "sub", "Badlands") and not find(s1, "group", "Portals"))
+    local s2 = build({ query = "badlands" })
+    check("search zone", find(s2, "sub", "Badlands") ~= nil)
+    local s3 = build({ query = "zf" })
+    check("search nickname shows only matching folder", find(s3, "sub", "Zul'Farrak") and not find(s3, "sub", "Tanaris"))
+    local s4 = build({ query = "sandlock" })
+    check("search seller shows all their folders", find(s4, "sub", "Zul'Farrak") and find(s4, "sub", "Tanaris"))
+    local s5 = build({ query = "nowhere-at-all" })
+    check("search no match", #s5 == 0)
+
+    -- Region chips
+    local r1 = build({ region = "dungeon" })
+    local groups = {}
+    for _, r in ipairs(r1) do if r.kind == "group" then groups[#groups + 1] = r.group end end
+    check("region filter", table.concat(groups, ",") == "dungeon", table.concat(groups, ","))
+    local r2 = build({ region = "city" })
+    check("cities region includes portals", find(r2, "group", "Portals") ~= nil)
+
+    -- Type filter
+    local f1 = build({ filter = "summon" })
+    check("summon filter hides portals", not find(f1, "group", "Portals"))
+
+    -- Collapsing
+    local c1 = build({ collapsed = { ["g:ek"] = true } })
+    local ci, crow = find(c1, "group", "Eastern Kingdoms")
+    check("collapsed group hides children", crow and crow.collapsed and c1[ci + 1].kind == "group")
+    local c2 = build({ collapsed = { ["s:ek|Badlands"] = true } })
+    local bi = find(c2, "sub", "Badlands")
+    check("collapsed sub hides entries", bi and (not c2[bi + 1] or c2[bi + 1].kind ~= "entry"))
+    local c3 = build({ query = "kargath", collapsed = { ["g:ek"] = true } })
+    check("search opens collapsed folders", #entriesAfter(c3, (find(c3, "sub", "Badlands"))) == 1)
+end
+
+-------------------------------------------------------------------------------
+-- Main window
+-------------------------------------------------------------------------------
+ok, err = pcall(function() ns.UI:Toggle() end)
+check("open main window", ok, err)
+local main = ns.UI:Frame()
+check("main window shown", main and main:IsShown())
+
+ok, err = pcall(function()
+    for _, key in ipairs({ "price", "seen", "seller", "kind", "source" }) do
+        ns.db.settings.sortKey = key
+        ns.db.settings.sortAsc = not ns.db.settings.sortAsc
+        ns.UI:Refresh()
+    end
+    for _, f in ipairs({ "all", "portal", "summon", "mine" }) do
+        ns.db.settings.filter = f
+        ns.UI:Refresh()
+    end
+    ns.db.settings.filter = "all"
+    for _, rg in ipairs(ns.Browse.REGIONS) do
+        ns.db.settings.region = rg.key
+        ns.UI:Refresh()
+    end
+    ns.db.settings.region = "all"
+    ns.UI:SetSearch("kargath")
+    ns.UI:SetSearch("zzz no match")
+    ns.UI:SetSearch("")
+    -- Tick the OnUpdate (age refresh)
+    main.scripts.OnUpdate(main, 1.5)
+end)
+check("sort / filter / tick", ok, err)
+
+-- Exercise every scripted widget handler (clicks, hovers, wheel) we created.
+ok, err = pcall(function()
+    for _, f in ipairs(allFrames) do
+        for _, name in ipairs({ "OnEnter", "OnLeave", "OnMouseDown", "OnMouseUp", "OnMouseWheel" }) do
+            local fn = f.scripts[name]
+            if fn then fn(f, name == "OnMouseWheel" and -1 or nil) end
+        end
+    end
+end)
+check("hover / wheel handlers", ok, err)
+
+ok, err = pcall(function()
+    -- Left-click opens a whisper; right-click opens the menu and never invites.
+    ChatFrameUtil = { SendTell = function() end }
+    local tells, invites, sent = 0, 0, {}
+    ChatFrameUtil.SendTell = function() tells = tells + 1 end
+    C_PartyInfo = { InviteUnit = function() invites = invites + 1 end }
+    InviteUnit = C_PartyInfo.InviteUnit
+    C_ChatInfo.SendChatMessage = function(msg, chatType, _, target) sent[#sent + 1] = { msg, chatType, target } end
+    local entryRow
+    for _, f in ipairs(allFrames) do
+        local node = rawget(f, "node")
+        if f.scripts.OnClick and node and node.kind == "entry" and node.entry.kind == "summon" then
+            entryRow = entryRow or f
+        end
+    end
+    assert(entryRow, "no summon row")
+    local seller = rawget(entryRow, "node").entry.seller
+    entryRow.scripts.OnClick(entryRow, "LeftButton")
+    assert(tells == 1, "left-click whispers")
+    entryRow.scripts.OnClick(entryRow, "RightButton")
+    local menu = ns.UI:RowMenu()
+    assert(menu and menu:IsShown(), "right-click opens the menu")
+    assert(invites == 0 and tells == 1 and #sent == 0, "right-click alone does nothing else")
+    assert(rawget(menu, "seller") == seller, "menu remembers the seller")
+    -- Item 1: whisper "inv"
+    local items = rawget(menu, "items")
+    assert(#items == 3, "three menu items")
+    assert(items[3]:IsShown(), "share item shown for a summon")
+    items[1].scripts.OnClick(items[1])
+    assert(#sent == 1 and sent[1][1] == "inv" and sent[1][2] == "WHISPER" and sent[1][3] == seller,
+        "whisper inv sent to seller")
+    assert(not menu:IsShown(), "menu closes after a choice")
+    -- Item 2: open whisper
+    entryRow.scripts.OnClick(entryRow, "RightButton")
+    items[2].scripts.OnClick(items[2])
+    assert(tells == 2 and #sent == 1, "open whisper")
+    -- Clicking outside closes it
+    entryRow.scripts.OnClick(entryRow, "RightButton")
+    rawget(menu, "catcher").scripts.OnClick()
+    assert(not menu:IsShown(), "outside click closes")
+    -- Item 3: share this summon in guild chat
+    entryRow.scripts.OnClick(entryRow, "RightButton")
+    items[3].scripts.OnClick(items[3])
+    local last = sent[#sent]
+    assert(#sent == 2 and last[2] == "GUILD" and last[1]:find("^%[TravelShare%] Summon: ")
+        and last[1]:find(ns.ShortName(seller), 1, true) and #last[1] <= 255, "share in guild chat: " .. tostring(last and last[1]))
+    -- Portal listings don't offer it
+    local portalEntry
+    for _, e in ipairs(ns.Cache:List("portal")) do portalEntry = portalEntry or e end
+    assert(portalEntry, "no portal listing")
+    ns.UI.OpenRowMenu(portalEntry)
+    assert(items[3]:IsShown() and rawget(items[3], "_enabled") == false, "share greyed out for portals")
+    assert(not ns.Comm:ShareListing(portalEntry) and #sent == 2, "portals never posted")
+    assert(invites == 0, "never invites")
+    C_ChatInfo.SendChatMessage = nil
+end)
+check("row clicks and menu", ok, err)
+
+-- Clicking a folder row collapses it; clicking again opens it.
+ok, err = pcall(function()
+    ns.db.settings.collapsed["g:portal"] = true -- 20 portal listings would push EK off-screen
+    ns.UI:Refresh()
+    local folderRow
+    for _, f in ipairs(allFrames) do
+        local node = rawget(f, "node")
+        if node and node.kind == "group" and node.group == "ek" then folderRow = f end
+    end
+    assert(folderRow, "no Eastern Kingdoms folder row rendered")
+    folderRow.scripts.OnClick(folderRow, "LeftButton")
+    assert(ns.db.settings.collapsed["g:ek"], "folder not collapsed")
+    folderRow.scripts.OnClick(folderRow, "LeftButton")
+    assert(not ns.db.settings.collapsed["g:ek"], "folder not reopened")
+end)
+check("folder click toggles", ok, err)
+
+-------------------------------------------------------------------------------
+-- Settings window: click every checkbox twice (on/off) and move the slider
+-------------------------------------------------------------------------------
+local before = #allFrames
+ok, err = pcall(function() ns.Settings:Toggle() end)
+check("open settings", ok, err)
+
+local snapshot = {}
+for k, v in pairs(ns.db.settings) do snapshot[k] = v end
+ok, err = pcall(function()
+    for i = before + 1, #allFrames do
+        local f = allFrames[i]
+        if f.kind == "Button" and f.scripts.OnClick and rawget(f, "Refresh") then
+            f.scripts.OnClick(f, "LeftButton")
+            f.scripts.OnClick(f, "LeftButton")
+        end
+        if f.kind == "Slider" and f.scripts.OnValueChanged then
+            f:SetValue(30)
+        end
+    end
+end)
+check("toggle every setting", ok, err)
+check("ttl slider applied", ns.db.settings.ttl == 30 * 60, ns.db.settings.ttl)
+check("checkboxes restored after double toggle", ns.db.settings.share == snapshot.share
+    and ns.db.settings.autoReply == snapshot.autoReply and ns.db.settings.requireClass == snapshot.requireClass)
+
+ok, err = pcall(function() ns.Settings:Toggle(); ns.Settings:Toggle() end)
+check("settings toggle", ok, err)
+
+-- Slash commands
+ok, err = pcall(function()
+    for _, c in ipairs({ "help", "config", "sync", "test WTS ports to SW 1g", "minimap", "minimap", "" }) do
+        SlashCmdList.TRAVELSHARE(c)
+    end
+end)
+check("slash commands", ok, err)
+
+-------------------------------------------------------------------------------
+-- Hairlines are one physical pixel at any UI scale
+-------------------------------------------------------------------------------
+do
+    local T = ns.Theme
+    local function fakeTex(scale)
+        local t = { size = nil }
+        function t:GetEffectiveScale() return scale end
+        function t:SetWidth(v) self.size = v end
+        function t:SetHeight(v) self.size = v end
+        return t
+    end
+    -- Without PixelUtil: physical pixel = 768 / screenHeight / scale.
+    PixelUtil = nil
+    GetPhysicalScreenSize = function() return 2560, 1440 end
+    local t = fakeTex(0.64)
+    T.Hairline(t, "W", 1)
+    local want = (768 / 1440) / 0.64
+    check("hairline uses physical pixel size", math.abs(t.size - want) < 1e-9, t.size)
+    -- Scale change is picked up on refresh.
+    t.GetEffectiveScale = function() return 1.0 end
+    T.RefreshHairlines()
+    check("hairline resized on scale change", math.abs(t.size - 768 / 1440) < 1e-9, t.size)
+    -- With PixelUtil, defer to it and never go below one pixel.
+    PixelUtil = { GetNearestPixelSize = function(size, scale, min) return math.max(size, min) / scale end }
+    local t2 = fakeTex(0.5)
+    T.Hairline(t2, "H", 2)
+    check("hairline via PixelUtil", math.abs(t2.size - 4) < 1e-9, t2.size)
+    PixelUtil, GetPhysicalScreenSize = nil, nil
+end
+
+-------------------------------------------------------------------------------
+-- Sell Summons window + summon request alerts
+-------------------------------------------------------------------------------
+do
+    local zone, shift = "Badlands", false
+    local realZone = GetRealZoneText
+    GetRealZoneText = function() return zone end
+    GetSubZoneText = function() return "" end
+    IsShiftKeyDown = function() return shift end
+    local sounds, flashes = 0, 0
+    SOUNDKIT = SOUNDKIT or {}
+    SOUNDKIT.RAID_WARNING = 8959
+    PlaySound = function(kit) if kit == 8959 then sounds = sounds + 1 end end
+    FlashClientIcon = function() flashes = flashes + 1 end
+    local A = ns.Alert
+    local alerts = ns.db.settings.alerts
+
+    local function yell(text, sender, class)
+        fire("CHAT_MSG_YELL", text, sender, "", "", "", "", 0, 0, "", 0, 1, class)
+    end
+
+    -- Requests are listed (newest first) and never become offers.
+    clock = clock + 1
+    yell("WTB summon to Kargath 1g", "Asker-Realm", "PRIEST")
+    clock = clock + 1
+    trade("LF lock for a summon to BRD", "Brdguy-Realm", "ROGUE")
+    check("requests recorded", ns.Requests:Count() == 2, ns.Requests:Count())
+    check("request isn't an offer", ns.Cache:Get("Asker-Realm", "summon") == nil)
+    local l = ns.Requests:List("all")
+    check("newest first", l[1] and l[1].buyer == "Brdguy-Realm", l[1] and l[1].buyer)
+    local z = ns.Requests:List("zone")
+    check("zone filter", #z == 1 and z[1].buyer == "Asker-Realm", #z)
+    check("not alerted when the zone isn't allowed", not A:Shown())
+
+    -- Window builds, rows fill, clicks work.
+    local ok, err = pcall(function()
+        ns.SellUI:Toggle()
+        assert(ns.SellUI:Frame():IsShown(), "sell window shown")
+        assert(#ns.SellUI:List() == 2, "two rows")
+        ns.db.settings.sellFilter = "zone"; ns.SellUI:Refresh()
+        assert(#ns.SellUI:List() == 1, "zone filter row")
+        ns.db.settings.sellFilter = "all"; ns.SellUI:Refresh()
+        local tells, invites, sent = 0, 0, {}
+        ChatFrameUtil = { SendTell = function() tells = tells + 1 end }
+        C_PartyInfo = { InviteUnit = function(n) invites = invites + 1; assert(n == "Brdguy-Realm") end }
+        C_ChatInfo.SendChatMessage = function(msg, chatType, _, target) sent[#sent + 1] = { msg, chatType, target } end
+        local row = ns.SellUI:Rows()[1]
+        row.scripts.OnEnter(row); row.scripts.OnLeave(row)
+        row.scripts.OnClick(row, "LeftButton")
+        assert(tells == 1, "left-click whispers the asker")
+        row.scripts.OnClick(row, "RightButton")
+        local menu = ns.UI:RowMenu()
+        local items = rawget(menu, "items")
+        assert(menu:IsShown() and items[4]:IsShown() and rawget(menu, "seller") == "Brdguy-Realm", "sell menu")
+        items[1].scripts.OnClick(items[1])
+        assert(invites == 1, "invite")
+        row.scripts.OnClick(row, "RightButton")
+        items[2].scripts.OnClick(items[2])
+        assert(#sent == 1 and sent[1][2] == "WHISPER" and sent[1][3] == "Brdguy-Realm"
+            and sent[1][1]:find("summon you to BRD", 1, true), "offer whisper: " .. tostring(sent[1] and sent[1][1]))
+        row.scripts.OnClick(row, "RightButton")
+        items[4].scripts.OnClick(items[4])
+        assert(ns.Requests:Get("Brdguy-Realm") == nil, "remove from list")
+        C_ChatInfo.SendChatMessage = nil
+    end)
+    check("sell window", ok, err)
+
+    -- Per character: off by default on a non-warlock (this test character is a mage).
+    wipe(alerts.byChar) -- the settings smoke test above clicked the checkbox
+    alerts.zones[zone] = true
+    check("alerts default off for a non-warlock", ns.AlertsEnabled() == false)
+    yell("need a summon to Kargath pls", "Early-Realm", "MAGE")
+    check("no alert while off", not A:Shown())
+    check("why: off on this character", (A:Why(ns.Requests:Get("Early-Realm")) or ""):find("off on this character", 1, true) ~= nil)
+    local realUnitClass = UnitClass
+    UnitClass = function() return "Warlock", "WARLOCK" end
+    check("alerts default on for a warlock", ns.AlertsEnabled() == true)
+    UnitClass = realUnitClass
+    -- A non-warlock can turn them on (and it sticks for this character only).
+    ns.SetAlertsEnabled(true)
+    check("non-warlock can turn alerts on", ns.AlertsEnabled() == true and alerts.byChar["Me-Realm"] == true)
+
+    -- Allow alerts here; a request to this zone pops the card with a sound.
+    clock = clock + 1
+    yell("need a summon to Kargath pls", "Second-Realm", "MAGE")
+    check("alert shown for a request to this zone", A:Shown())
+    check("alert plays a sound and flashes", sounds == 1 and flashes == 1, sounds .. "/" .. flashes)
+    local card = A:Card()
+    card.scripts.OnEnter(card); card.scripts.OnLeave(card)
+    card.scripts.OnClick(card, "RightButton")
+    check("right-click dismisses", not A:Shown())
+
+    -- Same player again right away: no repeat.
+    clock = clock + 1
+    yell("need a summon to Kargath pls, 2g", "Second-Realm", "MAGE")
+    check("no repeat alert for the same player", not A:Shown())
+
+    -- Requests elsewhere alert too, unless "only requests to the zone I'm in" is on.
+    alerts.onlyHere = true
+    yell("WTB summon to Everlook", "Faraway-Realm", "MAGE")
+    check("onlyHere: no alert for another zone", not A:Shown())
+    check("why: other zone", (A:Why(ns.Requests:Get("Faraway-Realm")) or ""):find("isn't to Badlands", 1, true) ~= nil,
+        A:Why(ns.Requests:Get("Faraway-Realm")))
+    alerts.onlyHere = false
+    yell("WTB summon to Everlook", "Faraway2-Realm", "MAGE")
+    check("alert for a request to another zone", A:Shown())
+    A.Hide()
+    -- Your own request alerts too (handy for testing).
+    yell("WTB summon to Everlook", "Me-Realm", "MAGE")
+    check("own request alerts", A:Shown())
+    A.Hide()
+    -- The same player posting the same ad again: held back by the cooldown, with a reason.
+    yell("WTB summon to Everlook", "Me-Realm", "MAGE")
+    check("repeat held back", not A:Shown())
+    check("why: cooldown", (A:Why(ns.Requests:Get("Me-Realm")) or ""):find("next one for this player", 1, true) ~= nil)
+
+    -- Not allowed in this zone: no alert.
+    alerts.zones[zone] = nil
+    yell("WTB summon to Badlands", "Third-Realm", "MAGE")
+    check("no alert when the zone isn't allowed", not A:Shown())
+    check("why: zone not allowed", (A:Why(ns.Requests:Get("Third-Realm")) or ""):find("aren't on in Badlands", 1, true) ~= nil)
+
+    -- Every zone.
+    alerts.allZones = true
+    yell("WTB summon to Badlands 1g", "Fourth-Realm", "MAGE")
+    check("every-zone alert", A:Shown())
+
+    -- Shift-right-click: off for the session.
+    shift = true
+    card.scripts.OnClick(card, "RightButton")
+    shift = false
+    check("shift-right-click dismisses", not A:Shown())
+    check("muted for the session", A:Muted() and not A:AllowedHere())
+    yell("WTB summon to Badlands", "Fifth-Realm", "MAGE")
+    check("no alerts while muted", not A:Shown())
+    SlashCmdList.TRAVELSHARE("alerts on")
+    check("/ts alerts on unmutes", not A:Muted() and A:AllowedHere())
+    yell("WTB summon to Badlands", "Sixth-Realm", "MAGE")
+    check("alerts again after unmute", A:Shown())
+
+    -- Left-click whispers and closes.
+    local tells = 0
+    ChatFrameUtil = { SendTell = function(n) tells = tells + 1; assert(n == "Sixth-Realm") end }
+    card.scripts.OnClick(card, "LeftButton")
+    check("left-click whispers the asker", tells == 1 and not A:Shown())
+
+    -- "nvm got one" takes the request (and its card) away.
+    yell("WTB summon to Badlands", "Seventh-Realm", "MAGE")
+    check("card up", A:Shown())
+    yell("nvm got one", "Seventh-Realm", "MAGE")
+    check("done removes the request", ns.Requests:Get("Seventh-Realm") == nil)
+    check("done hides its card", not A:Shown())
+
+    -- Requests expire.
+    clock = clock + ns.db.settings.requestTtl + 1
+    ns.Requests:Prune()
+    check("requests expire", ns.Requests:Count() == 0, ns.Requests:Count())
+
+    -- No sound unless the card is actually shown.
+    A.Hide()
+    local before = sounds
+    ns.SetAlertsEnabled(false)
+    yell("WTB summon to Badlands 3g", "Quiet1-Realm", "MAGE")
+    check("alerts off: no card", not A:Shown())
+    check("alerts off: no sound", sounds == before, sounds - before)
+    ns.SetAlertsEnabled(true)
+    local c = A:Card()
+    rawset(c, "IsVisible", function() return false end) -- e.g. UI hidden with Alt-Z
+    yell("WTB summon to Badlands 3g", "Quiet2-Realm", "MAGE")
+    check("card not visible: no sound", sounds == before, sounds - before)
+    check("card not visible: no cooldown started", A:Why(ns.Requests:Get("Quiet2-Realm")) == nil,
+        A:Why(ns.Requests:Get("Quiet2-Realm")))
+    rawset(c, "IsVisible", nil)
+    yell("WTB summon to Badlands 3g", "Quiet2-Realm", "MAGE")
+    check("visible again: card and sound", A:Shown() and sounds == before + 1, sounds - before)
+    A.Hide()
+
+    -- The card shows the requested destination on its own line.
+    do
+        local c2 = A:Card()
+        local destText
+        rawset(rawget(c2, "dest"), "SetText", function(_, t) destText = t end)
+        yell("WTB summon to Kargath 2g", "Destshow-Realm", "MAGE")
+        check("card shows destination", A:Shown() and destText == "Kargath", destText)
+        A.Hide()
+        yell("need a summon pls", "Destnone-Realm", "MAGE")
+        check("card says when no destination", destText and destText:find("not said", 1, true) ~= nil, destText)
+        A.Hide()
+        rawset(rawget(c2, "dest"), "SetText", nil)
+    end
+
+    -- The on/off choice is keyed by the character GUID, so a name read before the realm
+    -- loaded ("Me" instead of "Me-Realm") can't lose it.
+    UnitGUID = function() return "Player-1-0000AAAA" end
+    ns.SetAlertsEnabled(false)
+    local realRealm, realMe = GetNormalizedRealmName, ns.me
+    GetNormalizedRealmName = function() return nil end
+    ns.me = nil
+    check("realm not loaded: name not cached", ns.Me() == "Me" and ns.me == nil)
+    check("choice survives a missing realm", ns.AlertsEnabled() == false)
+    GetNormalizedRealmName, ns.me = realRealm, realMe
+    ns.SetAlertsEnabled(true)
+    check("stored under the GUID", alerts.byChar["Player-1-0000AAAA"] == true and alerts.byChar["Me-Realm"] == nil)
+    UnitGUID = nil
+
+    -- Test alert and slash commands don't error.
+    ok, err = pcall(function()
+        A:Test(); A.Hide()
+        SlashCmdList.TRAVELSHARE("alerts here")
+        assert(alerts.zones[zone] == true, "/ts alerts here")
+        SlashCmdList.TRAVELSHARE("sell")
+        ns.Settings:Toggle(); ns.Settings:Toggle()
+    end)
+    check("alert test + slash", ok, err)
+
+    alerts.allZones = false
+    GetRealZoneText = realZone
+end
+
+print(("%d passed, %d failed"):format(pass, fail))
+if fail > 0 then os.exit(1) end

@@ -1,0 +1,87 @@
+name: Bug report
+description: Something in TravelShare doesn't work the way it should.
+title: "[Bug]: "
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for reporting! The more of this you fill in, the faster it gets fixed.
+        Tip: type `/ts debug` in game, reproduce the problem, and paste the grey `TravelShare[dbg]` lines below.
+
+  - type: input
+    id: version
+    attributes:
+      label: TravelShare version
+      description: Shown at the bottom of the Settings window, or in `/ts help`.
+      placeholder: "0.4.1"
+    validations:
+      required: true
+
+  - type: input
+    id: client
+    attributes:
+      label: Game client and version
+      description: From the login screen or `World of Warcraft/.build.info`.
+      placeholder: "WoW Forever 1.60.1"
+    validations:
+      required: true
+
+  - type: dropdown
+    id: area
+    attributes:
+      label: What part of the add-on?
+      options:
+        - Main window (summon / portal listings)
+        - Sell Summons window (summon requests)
+        - Summon request alert
+        - Reading chat (an ad or request wasn't picked up, or was read wrong)
+        - Location / destination detection
+        - Guild sharing or sync
+        - Summon channels (/summon, /summons)
+        - Settings
+        - Other
+    validations:
+      required: true
+
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened?
+      description: What you did, what you expected, and what happened instead.
+      placeholder: |
+        1. Stood in Orgrimmar with the main window open
+        2. Someone posted "WTB summon to Hyjal 2g" in Trade
+        3. It showed in Sell Summons, but no alert appeared
+    validations:
+      required: true
+
+  - type: textarea
+    id: message
+    attributes:
+      label: Chat message involved
+      description: If a chat ad or request was missed or misread, paste the exact text and say which channel it was in.
+      placeholder: 'Trade: "WTS Kargath Summons 1g PST"'
+
+  - type: textarea
+    id: debug
+    attributes:
+      label: "/ts debug output or Lua errors"
+      description: Paste the `TravelShare[dbg]` chat lines, or the full error text (BugSack / BugGrabber, or with Lua errors turned on).
+      render: text
+
+  - type: dropdown
+    id: class
+    attributes:
+      label: Your class on the character where it happened
+      options:
+        - Warlock
+        - Mage
+        - Other
+        - Not relevant
+
+  - type: textarea
+    id: addons
+    attributes:
+      label: Other add-ons
+      description: Especially chat or UI add-ons (Prat, ElvUI, Chattynator, ...), which can change how chat reaches TravelShare.

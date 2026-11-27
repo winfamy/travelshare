@@ -1,0 +1,31 @@
+# Packaged builds (e.g. TravelShare.zip made for upload)
+*.zip
+dist/
+build/
+
+# Python (tests/run.py and its lupa virtualenv)
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+.pytest_cache/
+
+# WoW saved variables / client folders, if ever copied in for debugging
+WTF/
+*.lua.bak
+
+# Lua tooling caches
+.luacheckcache
+luacov.*.out
+
+# Editors and OS
+.vscode/
+.idea/
+*.swp
+*~
+.DS_Store
+Thumbs.db
+desktop.ini
+
+# Local Claude Code settings
+.claude/settings.local.json
