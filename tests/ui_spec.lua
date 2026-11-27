@@ -294,7 +294,7 @@ ok, err = pcall(function()
     entryRow.scripts.OnClick(entryRow, "RightButton")
     items[3].scripts.OnClick(items[3])
     local last = sent[#sent]
-    assert(#sent == 2 and last[2] == "GUILD" and last[1]:find("^%[TravelShare%] Summon: ")
+    assert(#sent == 2 and last[2] == "GUILD" and last[1]:find("^%[TravelShare%] ")
         and last[1]:find(ns.ShortName(seller), 1, true) and #last[1] <= 255, "share in guild chat: " .. tostring(last and last[1]))
     -- Portal listings don't offer it
     local portalEntry

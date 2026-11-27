@@ -272,8 +272,16 @@ do
         seenAt = time() - 60, msg = "WTS summons to BRD 2g |cff0070dd|Hitem:1234::::|h[Shiny Rock]|h|r pst" }
     check("share listing", ns.Comm:ShareListing(e) and #sentChat == 1, chatText())
     local m = sentChat[1] and sentChat[1].msg or ""
-    check("share text", m:find('^%[TravelShare%] Summon: Linklock %(BRD%) 2g') and m:find('"WTS summons to BRD 2g %[Shiny Rock%] pst"$')
-        and not m:find("|", 1, true), m)
+    check("share text", m:find('^%[TravelShare%] ') and m:find("Linklock", 1, true) and m:find(" BRD", 1, true)
+        and m:find(" 2g", 1, true) and not m:find("|", 1, true) and m:find("seen 1m ago", 1, true), m)
+    for i = 1, #ns.Comm.SHARE_TEMPLATES do
+        local t = ns.Comm.ShareText(e, i)
+        check("template " .. i, t:find("^%[TravelShare%] ") and t:find("Linklock", 1, true) and t:find(" BRD 2g", 1, true) and t:find("seen 1m ago", 1, true)
+            and not t:find("{", 1, true) and #t <= 255, t)
+        local bare = ns.Comm.ShareText({ seller = "Linklock-Realm", kind = "summon", dests = {}, seenAt = time() }, i)
+        check("template " .. i .. " without dest/price", not bare:find("?", 1, true)
+            and not bare:find("{", 1, true) and not bare:find("  ", 1, true), bare)
+    end
     check("share repeat blocked", not ns.Comm:ShareListing(e) and #sentChat == 1)
     clock = clock + 31
     check("share again later", ns.Comm:ShareListing(e) and #sentChat == 2)

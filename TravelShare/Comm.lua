@@ -289,7 +289,7 @@ local function entrySummary(e)
     local dest = ns.Parser.DestNames(e.kind, e.dests, true)
     local s = ns.ShortName(e.seller) .. " (" .. dest .. ")"
     if e.priceText then s = s .. " " .. e.priceText end
-    return s .. " " .. ns.FormatAge(time() - e.seenAt)
+    return s
 end
 
 -- Build up to `maxLines` chat lines (<=255 bytes each) summarising the cached summons.
@@ -360,20 +360,39 @@ function Comm:ShareListing(e)
         ns.Print("You just shared that. Please wait a moment.")
         return false
     end
-    local line = CHAT_TAG .. " Summon: " .. entrySummary(e)
-    -- Quote the ad as plain text: links and colour codes can't be resent as typed chat.
-    local msg = (e.msg or ""):gsub("|c%x%x%x%x%x%x%x%x", ""):gsub("|r", ""):gsub("|H.-|h(.-)|h", "%1")
-        :gsub("|T.-|t", ""):gsub("|", "")
-    if msg ~= "" then
-        local room = 250 - #line - 4
-        if room > 20 then
-            local quote = #msg > room and (utf8Truncate(msg, room - 3) .. "...") or msg
-            line = line .. ' - "' .. quote .. '"'
-        end
-    end
+    local line = Comm.ShareText(e)
     lastShare, lastShareKey = now, k
     ns.SendChat(line, "GUILD")
     return true
+end
+
+-- Guild chat wording for one shared summon (add more entries here to rotate wording at random).
+-- Kept short and dense rather than full sentences.
+-- {who} = seller, {where} = " <places>" or "", {price} = " <price>" or "", {seen} = "seen 45s ago".
+-- Every line starts with CHAT_TAG so other TravelShare users know it's been answered.
+local SHARE_TEMPLATES = {
+    "Summons{where}{price} - /w {who} - {seen}",
+}
+Comm.SHARE_TEMPLATES = SHARE_TEMPLATES
+
+local function stripCodes(s)
+    return (s:gsub("|c%x%x%x%x%x%x%x%x", ""):gsub("|r", ""):gsub("|H.-|h(.-)|h", "%1")
+        :gsub("|T.-|t", ""):gsub("|", ""))
+end
+
+-- pick: optional template index (tests); otherwise random.
+function Comm.ShareText(e, pick)
+    local tpl = SHARE_TEMPLATES[pick or math.random(#SHARE_TEMPLATES)]
+    local dest = ns.Parser.DestNames(e.kind, e.dests, true)
+    local where = (dest and dest ~= "?" and dest ~= "") and (" " .. stripCodes(dest)) or ""
+    local price = e.priceText and e.priceText ~= "" and (" " .. stripCodes(e.priceText)) or ""
+    local who = ns.ShortName(e.seller)
+    local seen = "seen " .. ns.FormatAge(time() - (e.seenAt or time())) .. " ago"
+    local vals = { who = who, where = where, price = price, seen = seen }
+    local text = tpl:gsub("{(%a+)}", vals)
+    local line = CHAT_TAG .. " " .. text
+    if #line > 250 then line = utf8Truncate(line, 247) .. "..." end
+    return line
 end
 
 local TRIGGERS = {
