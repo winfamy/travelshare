@@ -65,6 +65,18 @@ for _, t in ipairs(origins) do
     local r = P.Parse(t[1], "MAGE", true)
     check("origin: " .. t[1], r and r.kind == "portal" and dests(r) == t[2], r and dests(r) or "nil")
 end
+local fromTests = {
+    { "WTS port to Org from UC", "UC" },
+    { "WTS port UC to Org 1g", "UC" },
+    { "WTS ports from UC or TB to Org", "UC,TB" },
+    { "WTS ports to Org and TB, leaving UC", "UC" },
+    { "WTS port to SW, IF, Darn", "" },
+}
+for _, t in ipairs(fromTests) do
+    local r = P.Parse(t[1], "MAGE", true)
+    local got = r and table.concat(r.from or {}, ",") or "nil"
+    check("from: " .. t[1], got == t[2], got)
+end
 
 -- Destinations: towns, zones, dungeons, raids (summons from warlocks) -----
 local places = {
@@ -198,6 +210,55 @@ for _, t in ipairs(requests) do
     check("request: " .. t[1], got == t[3], got)
 end
 check("a request is not an offer", P.Parse("WTB summon to Kargath 1g", nil, false) == nil)
+
+-- Buyers asking who sells ("anyone selling summon to winterspring?") -----------
+local askingSeller = {
+    { "anyone selling summon to winterspring", "WSPRING" },
+    { "anyone selling summons to BRD?", "BRD" },
+    { "any1 selling sums to ZF", "ZF" },
+    { "anybody selling a summon to Tanaris? 2g", "TANARIS" },
+    { "is anyone selling summons", "" },
+    { "who's selling summons to MC", "MC" },
+    { "whos summoning to brd", "BRD" },
+    { "anyone summoning to ZG?", "ZG" },
+    { "any locks selling summons? need one to Felwood", "FELWOOD" },
+    { "any warlocks online for a summon to UBRS", "UBRS" },
+    { "is there a lock selling summons to Winterspring", "WSPRING" },
+    { "does anyone sell summons to Kargath", "KARGATH" },
+    { "where can i get a summon to Hyjal", "HYJAL" },
+    { "how much for a summon to BRD", "BRD" },
+    { "anyone got summons to ZF up?", "ZF" },
+    { "u selling summons to BRD?", "BRD" },
+}
+for _, t in ipairs(askingSeller) do
+    for _, class in ipairs({ "PRIEST", false }) do
+        local c = class or nil
+        local r = P.Parse(t[1], c, false)
+        check("question is not an offer: " .. t[1], r == nil, r and (r.kind .. " " .. dests(r)))
+        check("question is not an offer (strict): " .. t[1], P.Parse(t[1], c, true) == nil)
+        local q = P.ParseRequest(t[1], c)
+        check("question is a request: " .. t[1], q and not q.done and table.concat(q.dests, ",") == t[2],
+            q and table.concat(q.dests or {}, ","))
+    end
+end
+local portalQuestions = {
+    "anyone selling ports to SW?", "any mages porting to Org", "who's porting to UC", "any mage online for a port to TB",
+    "anyone doing portals to Darn?", "is there a mage selling ports",
+}
+for _, t in ipairs(portalQuestions) do
+    check("portal question is not an offer: " .. t, P.Parse(t, nil, false) == nil and P.Parse(t, "PRIEST", false) == nil)
+end
+-- Sellers using similar words are still offers.
+local stillOffers = {
+    { "anyone need a summon? selling to BRD 2g", "WARLOCK", "BRD" },
+    { "does anyone need summons to ZF? 3g pst", nil, "ZF" },
+    { "selling summons to winterspring 5g, anyone want one?", nil, "WSPRING" },
+    { "WTS ports SW IF Darn, who wants one?", "MAGE", "SW,IF,DARN" },
+}
+for _, t in ipairs(stillOffers) do
+    local r = P.Parse(t[1], t[2], false)
+    check("still an offer: " .. t[1], r and not r.closed and dests(r) == t[3], r and dests(r))
+end
 
 -- WoW Forever places and spelling variants, the same for requests and offers ------
 local forever = {

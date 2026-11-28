@@ -374,6 +374,17 @@ ok, err = pcall(function()
 end)
 check("Forever First Last names", ok, err)
 
+ok, err = pcall(function()
+    local fs = ns.UI.Util.fromString
+    local t, heard = fs({ kind = "portal", from = { "UC" }, dests = { "ORG" } })
+    assert(t == "Undercity" and not heard, t)
+    t, heard = fs({ kind = "portal", fromZone = "Orgrimmar", dests = { "UC" } })
+    assert(t == "Orgrimmar" and heard, t)
+    assert(fs({ kind = "portal", dests = { "UC" } }) == "-")
+    assert(fs({ kind = "summon", from = { "UC" }, dests = { "BRD" } }) == "-")
+end)
+check("portal From column", ok, err)
+
 -- Clicking a folder row collapses it; clicking again opens it.
 ok, err = pcall(function()
     ns.db.settings.collapsed["g:portal"] = true -- 20 portal listings would push EK off-screen

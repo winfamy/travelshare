@@ -244,9 +244,17 @@ add("kal", "kal", "Silithus",            "VALORSREST", "Valor's Rest",       { "
 
 L.list = list
 L.byId = {}
+local byName = {}
 for i, loc in ipairs(list) do
     loc.order = i
     L.byId[loc.id] = loc
+    byName[loc.name:lower()] = byName[loc.name:lower()] or loc
+end
+
+-- Location for an in-game zone or city name ("Orgrimmar" -> ORG), or nil.
+function L.ByName(name)
+    if type(name) ~= "string" then return nil end
+    return byName[name:lower()]
 end
 
 L.GROUP_LABELS = {

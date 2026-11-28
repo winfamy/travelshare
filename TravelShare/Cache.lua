@@ -3,6 +3,8 @@
 -- Entry fields:
 --   seller, class, kind ("portal"|"summon"), dests {codes}, price (copper|nil), priceText,
 --   msg, seenAt (local time()), city, channel ("T"|"S"|"Y"),
+--   from      = {codes} portals: where the mage said they port from ("port to Org from UC")
+--   fromZone  = portals: zone the mage was heard in on a local chat, when they didn't say
 --   source    = full name of the player whose cache observed it in a city (you or a guildmate)
 --   relayedBy = full name of the guildmate who sent it to you, when different from source
 
@@ -64,6 +66,7 @@ function Cache:Upsert(entry, isLocal, relayedBy)
             entry.price, entry.priceText = old.price, old.priceText
         end
         entry.class = entry.class or old.class
+        if not entry.from and not entry.fromZone then entry.from, entry.fromZone = old.from, old.fromZone end
     end
 
     entry.dests = entry.dests or {}

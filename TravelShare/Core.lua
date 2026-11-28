@@ -290,6 +290,8 @@ local SUMMON_CHANNELS = { summon = true, summons = true }
 local GLOBAL_SOURCES = { summon = true }
 -- Trade only exists inside capitals, so a Trade message proves we're in one.
 local CITY_PROOF_SOURCES = { trade = true }
+-- Chats only heard near the speaker (or, for Trade, inside the same city).
+local LOCAL_SOURCES = { say = true, yell = true, trade = true }
 
 -- Cheap pre-check so debug output only covers messages that could be offers.
 local function looksRelevant(text)
@@ -381,11 +383,23 @@ local function handleChat(source, text, sender, guid, channelLabel)
         if ns.IsSecret(zone) then zone = nil end
         where = cityName or zone or "?"
     end
+    -- Where a portal leaves from: what the mage said ("from UC"), else the zone we heard them
+    -- in when they used a local chat (say, yell, trade), since they must be standing there.
+    local from, fromZone
+    if result.kind == "portal" then
+        if result.from and #result.from > 0 then
+            from = result.from
+        elseif LOCAL_SOURCES[source] and where and where ~= "?" then
+            fromZone = where
+        end
+    end
     ns.Cache:Upsert({
         seller    = seller,
         class     = class,
         kind      = result.kind,
         dests     = result.dests,
+        from      = from,
+        fromZone  = fromZone,
         price     = result.price,
         priceText = result.priceText,
         msg       = text,

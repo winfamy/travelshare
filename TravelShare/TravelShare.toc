@@ -2,7 +2,7 @@
 ## Title: TravelShare
 ## Notes: Caches warlock summon and mage portal offers from chat and shares them with your guild. Lists and alerts on summon requests for warlocks.
 ## Author: Grady Phillips
-## Version: 1.0.0
+## Version: 1.1.0
 ## SavedVariables: TravelShareDB
 ## IconTexture: Interface\Icons\Spell_Arcane_PortalIronForge
 

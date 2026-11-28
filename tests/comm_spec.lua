@@ -431,6 +431,48 @@ do
 end
 
 -------------------------------------------------------------------------------
+-- 6b. Portal "from": said in the ad, else the zone heard in on a local chat
+-------------------------------------------------------------------------------
+do
+    local function say(text, sender, class) fire("CHAT_MSG_SAY", text, sender, "", "", "", "", 0, 0, "", 0, 1, class) end
+    local function general(text, sender, class)
+        fire("CHAT_MSG_CHANNEL", text, sender, "", "1. General - Orgrimmar", "", "", 1, 1, "General", 0, 1, class)
+    end
+    sentAddon = {}
+    say("WTS port to UC 1g", "Saymage", "MAGE")
+    local e = ns.Cache:Get("Saymage-Realm", "portal")
+    check("say: from = zone heard in", e and e.from == nil and e.fromZone == "Orgrimmar", e and tostring(e.fromZone))
+    trade("WTS port to TB from UC 1g", "Trademage", "MAGE")
+    e = ns.Cache:Get("Trademage-Realm", "portal")
+    check("said from wins", e and table.concat(e.from or {}, ",") == "UC" and e.fromZone == nil and table.concat(e.dests, ",") == "TB",
+        e and (table.concat(e.from or {}, ",") .. "/" .. tostring(e.fromZone)))
+    general("WTS port to UC 1g", "Genmage", "MAGE")
+    e = ns.Cache:Get("Genmage-Realm", "portal")
+    check("non-local channel: no from", e and e.from == nil and e.fromZone == nil, e and tostring(e.fromZone))
+    runTimers()
+    -- Round trip over the guild channel, and the old 13-field format still decodes.
+    local wireFrom
+    for _, m in ipairs(sentAddon) do if m.msg:find("Trademage", 1, true) then wireFrom = m.msg end end
+    local wireZone
+    for _, m in ipairs(sentAddon) do if m.msg:find("Saymage", 1, true) then wireZone = m.msg end end
+    check("from sent", wireFrom ~= nil and wireZone ~= nil and #wireFrom <= 255, #sentAddon)
+    if wireFrom and wireZone then
+        wipe(ns.db.cache)
+        clock = clock + 3
+        addonFrom("Ann-Realm", wireFrom)
+        addonFrom("Ann-Realm", wireZone)
+        local a = ns.Cache:Get("Trademage-Realm", "portal")
+        local b = ns.Cache:Get("Saymage-Realm", "portal")
+        check("from synced", a and table.concat(a.from or {}, ",") == "UC" and a.msg:find("from UC", 1, true),
+            a and table.concat(a.from or {}, ","))
+        check("fromZone synced", b and b.fromZone == "Orgrimmar" and b.msg == "WTS port to UC 1g", b and tostring(b.fromZone))
+        local f = {}
+        for v in (wireFrom .. "	"):gmatch("([^	]*)	") do f[#f + 1] = v end
+        check("msg is still field 13", f[13] == "WTS port to TB from UC 1g", f[13])
+    end
+end
+
+-------------------------------------------------------------------------------
 -- 7. Expiry
 -------------------------------------------------------------------------------
 clock = clock + ns.db.settings.ttl + 1

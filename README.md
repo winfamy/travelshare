@@ -17,7 +17,7 @@ A **WoW Forever** add-on (it also loads on Classic Era) that remembers who's sel
   - the price (parsed from `1g50s`, `5 gold`, `free`, `tips` and similar)
   - the original message, and where and when it was seen
 - **Monitors summon channels everywhere.** If you've joined the `summon` or `summons` channel (`/join summons`), every offer posted there is recorded wherever you are, portals included. TravelShare can also join both channels for you (see Settings).
-- **Filters out noise.** Buy requests (`WTB`, `LF port`, …) are ignored. An ad from someone who isn't a mage (portals) or warlock (summons) only counts if it reads like an offer (`WTS`, `pst`, `inv`, `tips`, ...). You can also require that portal offers come from a mage and summon offers from a warlock (off by default).
+- **Filters out noise.** Buy requests (`WTB`, `LF port`, …) and questions about who sells (*"anyone selling summon to winterspring?"*, *"who's porting?"*, *"any locks online?"*) are ignored as offers; summon questions show up in Sell Summons instead. An ad from someone who isn't a mage (portals) or warlock (summons) only counts if it reads like an offer (`WTS`, `pst`, `inv`, `tips`, ...). You can also require that portal offers come from a mage and summon offers from a warlock (off by default).
 - **Expires listings.** A listing stays for 15 minutes after the seller's last ad (you can change this). It's removed straight away if the seller says they're done (*"done porting for tonight"*).
 - **Shares with your guild.**
   - *Addon users:* new sightings are sent automatically over a hidden guild addon channel. Anyone can click **Sync** to pull guildmates' caches, and a sync also runs automatically at login and when you open the window.
@@ -48,9 +48,11 @@ Ways to find a summon quickly:
 - **Type filter:** **All**, **Summons**, **Portals**, **My cache**.
 - **Region chips:** **All**, **Raids**, **Dungeons**, **E. Kingdoms**, **Kalimdor**, **Cities**.
 
-| Seller | Type | Destinations | Price | Seen | From cache |
-|---|---|---|---|---|---|
-| Class-coloured name | Portal / Summon icon | e.g. Kargath, Blackrock Depths | Shown in coins; free / tips / unknown | Time since the seller's last ad | *via You*, or *via* the guildmate who saw the ad, in their class colour |
+| Seller | Type | From | To | Price | Seen | Shared |
+|---|---|---|---|---|---|---|
+| Class-coloured name | Portal / Summon icon | Portals: where the mage ports from | e.g. Kargath, Blackrock Depths | Shown in coins; free / tips / unknown | Time since the seller's last ad | *via You*, or *via* the guildmate who saw the ad, in their class colour |
+
+**From** (portals only) is where the mage says they're porting from (*"port to Org from UC"*). If they don't say, and you heard them on say, yell or Trade, it's the zone you heard them in, shown in grey. Otherwise it shows "-".
 
 Guildmates' classes come from the guild roster and from chat. A name whose class isn't known yet shows in white.
 
@@ -165,8 +167,8 @@ GitHub Actions runs these specs on every push to `main` and on every pull reques
 1. Bump `## Version:` in `TravelShare/TravelShare.toc` (and `## Interface:` after a client patch), then commit.
 2. Tag that commit with the same version and push the tag:
    ```
-   git tag v1.0.1
-   git push origin main v1.0.1
+   git tag v1.1.1
+   git push origin main v1.1.1
    ```
 3. `.github/workflows/release.yml` then:
    - runs the specs;

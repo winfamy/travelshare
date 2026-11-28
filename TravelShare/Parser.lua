@@ -52,6 +52,39 @@ local STRONG_BUY = {
     " need a mage ", " need mage ", " need lock ", " need a lock ", " need warlock ", " need a warlock ",
     " will pay ", " paying ", " pls port ", " plz port ", " pls summon ", " plz summon ",
 }
+-- Asking whether anyone sells: "anyone selling summon to winterspring?", "who's porting?",
+-- "any locks online?". These contain sell words but are buyers' questions.
+local ASK_SELLER = {
+    -- "anyone selling / summoning / porting / doing / offering / got / have"
+    " any ?one selling ", " any1 selling ", " anybody selling ", " some ?one selling ", " somebody selling ",
+    " any ?one sell ", " any1 sell ", " anybody sell ", " any ?one sells ",
+    " any ?one summoning ", " any1 summoning ", " anybody summoning ", " some ?one summoning ",
+    " any ?one porting ", " any1 porting ", " anybody porting ", " some ?one porting ",
+    " any ?one doing ", " any1 doing ", " anybody doing ",
+    " any ?one offering ", " any1 offering ", " anybody offering ",
+    " any ?one got ", " any1 got ", " anybody got ", " any ?one have ", " any1 have ", " anybody have ",
+    " any ?one has ", " anybody has ",
+    -- "any locks selling / online / around", "any mages porting"
+    " any w?a?r?locks? selling ", " any w?a?r?locks? summoning ", " any w?a?r?locks? online ",
+    " any w?a?r?locks? on ", " any w?a?r?locks? around ", " any w?a?r?locks? up ", " any w?a?r?locks? here ",
+    " any mages? selling ", " any mages? porting ", " any mages? online ", " any mages? on ",
+    " any mages? around ", " any mages? up ", " any mages? here ",
+    -- "who's selling", "is there anyone", "where can i get"
+    " who is selling ", " who's selling ", " whos selling ", " who sells ", " who selling ",
+    " who is summoning ", " who's summoning ", " whos summoning ", " who is porting ", " who's porting ",
+    " whos porting ", " who does summons? ", " who does ports? ", " who does portals? ",
+    " is there any ?one ", " is there anybody ", " is there a w?a?r?lock ", " is there a mage ",
+    " are there any ", " is any ?one ", " is anybody ", " does any ?one ", " does anybody ", " do any ",
+    " u selling ", " you selling ", " are you selling ", " r u selling ", " ru selling ",
+    " where can i get ", " where can i buy ", " where do i get ", " how do i get ",
+    " how much for ", " how much is ", " how much are ", " how much do ",
+}
+-- Sellers' phrasing that also contains request words ("anyone need a summon?").
+local OFFER_PHRASES = {
+    " anyone need ", " any1 need ", " anybody need ", " who needs? ", " need a summon pst ", " need summons? pst ",
+    " if you need ", " if anyone needs? ", " u need ", " you need ", " any ?one wants? ", " anybody wants? ",
+    " does any ?one need ", " does anybody need ", " is any ?one needing ", " who wants? ",
+}
 local CLOSE_WORDS = {
     " done ", " closing ", " closed ", " no more ", " logging off ", " logging out ", " out of runes ",
     " oom ", " stopped ", " stopping ", " shop closed ",
@@ -92,6 +125,15 @@ local function anyPlain(s, list)
     for i = 1, #list do
         if find(s, " " .. list[i] .. " ", 1, true) then return list[i] end
     end
+end
+
+-- A buyer's question about who sells (and not a seller's "anyone need one?").
+local function asksForSeller(norm)
+    return anyPattern(norm, ASK_SELLER) ~= nil and anyPattern(norm, OFFER_PHRASES) == nil
+end
+function P.AsksForSeller(text)
+    if type(text) ~= "string" then return false end
+    return asksForSeller((normalize(stripLinks(text))))
 end
 
 
@@ -175,7 +217,8 @@ end
 --   class: english class token of the sender ("MAGE", "WARLOCK", ...) or nil if unknown
 --   requireClass: if true and class is known, portals must come from mages and summons from warlocks
 -- Returns nil if the message isn't a portal/summon offer, otherwise a table:
---   { kind = "portal"|"summon", dests = {codes}, price = copper|nil, priceText = string|nil }
+--   { kind = "portal"|"summon", dests = {codes}, from = {codes}|nil (portals: "from UC"),
+--     price = copper|nil, priceText = string|nil }
 -- or { closed = true, kind = "portal"|"summon"|nil } when the seller announces they're done.
 function P.Parse(text, class, requireClass)
     if type(text) ~= "string" or text == "" then return nil end
@@ -210,12 +253,15 @@ function P.Parse(text, class, requireClass)
     local strongBuy = anyPattern(norm, STRONG_BUY) ~= nil
     local closing = anyPattern(norm, CLOSE_WORDS) ~= nil
 
-    local dests
+    local dests, from
     if kind == "portal" then
+        local ids, origins = Loc().Match(norm, normCase, true)
+        -- "port to Org from UC": the mage says where they're porting from.
+        if origins and #origins > 0 then from = origins end
         if anyPlain(norm, P.ALL_CITIES_WORDS) then
             dests = { "ALL" }
         else
-            dests = Loc().Match(norm, normCase, true)
+            dests = ids
         end
     else
         dests = Loc().Match(norm, normCase, false)
@@ -227,6 +273,8 @@ function P.Parse(text, class, requireClass)
     end
 
     if strongBuy and not strongSell then return nil end
+    -- "anyone selling summon to winterspring?": a buyer asking, despite the sell word.
+    if asksForSeller(norm) then return nil end
 
     local classMatches = (kind == "portal" and class == "MAGE") or (kind == "summon" and class == "WARLOCK")
     if not classMatches and not strongSell and not weakSell then
@@ -236,7 +284,7 @@ function P.Parse(text, class, requireClass)
 
     local price, priceText = P.ParsePrice(clean)
 
-    return { kind = kind, dests = dests, price = price, priceText = priceText }
+    return { kind = kind, dests = dests, from = from, price = price, priceText = priceText }
 end
 
 -------------------------------------------------------------------------------
@@ -249,11 +297,6 @@ local LOCK_WORDS = { " locks? ", " warlocks? ", " summoners? " }
 local REQUEST_WORDS = {
     " need ", " needs ", " needing ", " pls ", " plz ", " please ", " anyone ", " any1 ", " anybody ",
     " who can ", " can i get ", " can i have ", " could someone ", " could anyone ", " looking ",
-}
--- Sellers' phrasing that also contains request words ("anyone need a summon?").
-local OFFER_PHRASES = {
-    " anyone need ", " any1 need ", " anybody need ", " who needs? ", " need a summon pst ", " need summons? pst ",
-    " if you need ", " if anyone needs? ", " u need ", " you need ",
 }
 -- A warlock recruiting helpers for a summon is not a request for one.
 local HELPER_WORDS = { " clickers? ", " click ", " clicking ", " help summon ", " help with summons? ", " 2 clicks? " }
@@ -279,10 +322,13 @@ function P.ParseRequest(text, class)
     end
     if not hasSummon and not hasLock then return nil end
     if class == "WARLOCK" then return nil end -- warlocks sell summons; they don't ask for them
-    if anyPattern(norm, STRONG_SELL) or anyPattern(norm, OFFER_PHRASES) or anyPattern(norm, HELPER_WORDS) then
+    local askingSeller = asksForSeller(norm)
+    if not askingSeller and (anyPattern(norm, STRONG_SELL) or anyPattern(norm, OFFER_PHRASES)) then
         return nil
     end
-    local asks = anyPattern(norm, STRONG_BUY) or anyPattern(norm, REQUEST_WORDS) or find(clean, "?", 1, true)
+    if anyPattern(norm, HELPER_WORDS) then return nil end
+    local asks = askingSeller or anyPattern(norm, STRONG_BUY) or anyPattern(norm, REQUEST_WORDS)
+        or find(clean, "?", 1, true)
     if not asks then return nil end
 
     local dests = Loc().Match(norm, normCase, false)

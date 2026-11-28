@@ -6,7 +6,9 @@
 --      so guildmates without the addon can still use your cache.
 --
 -- Wire format: tab-separated fields, first field is the message type, second the protocol version.
---   A  announce  : A, proto, seller, class, kind(p|s), dests(csv), age, price, priceText, city, chan, source, msg
+--   A  announce  : A, proto, seller, class, kind(p|s), dests(csv), age, price, priceText, city, chan, source, msg,
+--                  from(csv), fromZone
+--   (from/fromZone come after msg so older clients, which read msg as field 13, still work.)
 --   R  close     : R, proto, seller, kind(p|s|*), age
 --   Q  sync req  : Q, proto
 -- Times are sent as "seconds ago" so clock differences between players don't matter.
@@ -138,7 +140,11 @@ local function encodeAnnounce(e)
         table.concat(e.dests or {}, ","), age, e.price and tostring(e.price) or "", clean(e.priceText or ""),
         clean(e.city or ""), clean(e.channel or ""), clean(e.source or ns.Me()),
     }, SEP) .. SEP
-    return head .. utf8Truncate(clean(e.msg or ""), MAX_LEN - #head)
+    local tail = ""
+    if e.from or e.fromZone then
+        tail = SEP .. clean(table.concat(e.from or {}, ",")) .. SEP .. clean(e.fromZone or "")
+    end
+    return head .. utf8Truncate(clean(e.msg or ""), MAX_LEN - #head - #tail) .. tail
 end
 
 local function split(s)
@@ -150,6 +156,13 @@ local function split(s)
         i = j + 1
     end
     return out
+end
+
+local function csvList(s)
+    if not s or s == "" then return nil end
+    local out = {}
+    for code in s:gmatch("[^,]+") do out[#out + 1] = code end
+    return #out > 0 and out or nil
 end
 
 local function decodeAnnounce(f, sender)
@@ -171,6 +184,8 @@ local function decodeAnnounce(f, sender)
         -- Older versions on WoW Forever sent only the first name ("Panduh"); the sender has it all.
         source    = (f[12] and f[12] ~= "") and ns.CompleteName(f[12], sender) or sender,
         msg       = f[13] or "",
+        from      = csvList(f[14]),
+        fromZone  = (f[15] and f[15] ~= "") and f[15] or nil,
         seenAt    = time() - age,
     }
 end

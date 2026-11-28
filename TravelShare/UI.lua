@@ -27,10 +27,11 @@ local GROUP_COLORS = {
 local COLUMNS = {
     { key = "seller", label = "Seller",       width = 140 },
     { key = "kind",   label = "Type",         width = 88 },
-    { key = nil,      label = "Destinations", width = 324 },
+    { key = nil,      label = "From",         width = 116 },
+    { key = nil,      label = "To",           width = 208 },
     { key = "price",  label = "Price",        width = 88 },
     { key = "seen",   label = "Seen",         width = 50 },
-    { key = "source", label = "From cache",   width = 162 },
+    { key = "source", label = "Shared",       width = 162 },
 }
 
 local FILTERS = {
@@ -65,6 +66,15 @@ local function priceString(e)
     if e.price then return coins(e.price) end
     if e.priceText == "tips" then return T.Hex(C.muted) .. "tips|r" end
     return T.Hex(C.dim) .. "-|r"
+end
+
+-- Where a portal leaves from. Returns text, heard: heard is true when the mage didn't say and
+-- it's the zone they were heard in on a local chat. Summons have no "from": "-".
+local function fromString(e)
+    if e.kind ~= "portal" then return "-", false end
+    if e.from and #e.from > 0 then return ns.Parser.DestNames("portal", e.from, false), false end
+    if e.fromZone then return e.fromZone, true end
+    return "-", false
 end
 
 -- "via Name", with the name in its class colour (the player whose cache it came from).
@@ -206,7 +216,7 @@ function UI:RowMenu() return menu end
 
 -- Shared with the Sell Summons window and the alert.
 UI.Util = {
-    classColor = classColor, coins = coins, priceString = priceString, sourceString = sourceString,
+    classColor = classColor, coins = coins, priceString = priceString, sourceString = sourceString, fromString = fromString,
     whisper = whisper, openMenu = openMenu, closeMenu = closeMenu,
 }
 
@@ -252,7 +262,16 @@ local function entryTooltip(self, e)
     GameTooltip:AddLine("\"" .. (e.msg or "") .. "\"", 1, 1, 1, true)
     GameTooltip:AddLine(" ")
     local m = C.muted
-    GameTooltip:AddDoubleLine("Destinations", ns.Parser.DestNames(e.kind, e.dests, false), m[1], m[2], m[3], 1, 1, 1)
+    if e.kind == "portal" then
+        local fromText, fromHeard = fromString(e)
+        if fromText ~= "-" then
+            GameTooltip:AddDoubleLine("From", fromText .. (fromHeard and " (where they were heard)" or ""),
+                m[1], m[2], m[3], 1, 1, 1)
+        end
+        GameTooltip:AddDoubleLine("To", ns.Parser.DestNames(e.kind, e.dests, false), m[1], m[2], m[3], 1, 1, 1)
+    else
+        GameTooltip:AddDoubleLine("Destinations", ns.Parser.DestNames(e.kind, e.dests, false), m[1], m[2], m[3], 1, 1, 1)
+    end
     GameTooltip:AddDoubleLine("Price", priceString(e), m[1], m[2], m[3], 1, 1, 1)
     local chan = ns.CHANNEL_NAMES[e.channel] or "?"
     local where = e.city and (" in " .. e.city .. " (" .. chan .. ")") or (" in " .. chan)
@@ -411,16 +430,20 @@ local function fillEntry(row, node, now, stripe)
     local kc = e.kind == "portal" and C.accent or C.summon
     row.cells[2]:SetText(e.kind == "portal" and "Portal" or "Summon")
     row.cells[2]:SetTextColor(kc[1], kc[2], kc[3])
-    row.cells[3]:SetText(ns.Parser.DestNames(e.kind, e.dests, false))
-    row.cells[4]:SetText(priceString(e))
+    local fromText, fromHeard = fromString(e)
+    row.cells[3]:SetText(fromText)
+    local fc = fromText == "-" and C.dim or (fromHeard and C.muted or C.text)
+    row.cells[3]:SetTextColor(fc[1], fc[2], fc[3])
+    row.cells[4]:SetText(ns.Parser.DestNames(e.kind, e.dests, false))
+    row.cells[5]:SetText(priceString(e))
     local age = now - e.seenAt
-    row.cells[5]:SetText(ns.FormatAge(age))
+    row.cells[6]:SetText(ns.FormatAge(age))
     local fade = math.min(1, age / ns.db.settings.ttl)
-    row.cells[5]:SetTextColor(
+    row.cells[6]:SetTextColor(
         C.text[1] + (C.dim[1] - C.text[1]) * fade,
         C.text[2] + (C.dim[2] - C.text[2]) * fade,
         C.text[3] + (C.dim[3] - C.text[3]) * fade)
-    row.cells[6]:SetText(sourceString(e))
+    row.cells[7]:SetText(sourceString(e))
     row:Show()
 end
 
