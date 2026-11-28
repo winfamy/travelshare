@@ -1,6 +1,8 @@
 # TravelShare
 
-A World of Warcraft Classic Era add-on that remembers who's selling **mage portals** and **warlock summons** in capital cities, and shares that list with your guild so you can find a port even when you're out in the world.
+A **WoW Forever** add-on (it also loads on Classic Era) that remembers who's selling **warlock summons** and **mage portals**, and shares that list with your guild so you can find a summon even when you're out in the world. Warlocks also get a **Sell Summons** window and pop-up alerts for players asking for a summon.
+
+**Download:** grab `TravelShare-<version>.zip` from the [latest release](https://github.com/winfamy/travelshare/releases/latest). See [Install](#install).
 
 ## What it does
 
@@ -19,11 +21,11 @@ A World of Warcraft Classic Era add-on that remembers who's selling **mage porta
 - **Expires listings.** A listing stays for 15 minutes after the seller's last ad (you can change this). It's removed straight away if the seller says they're done (*"done porting for tonight"*).
 - **Shares with your guild.**
   - *Addon users:* new sightings are sent automatically over a hidden guild addon channel. Anyone can click **Sync** to pull guildmates' caches, and a sync also runs automatically at login and when you open the window.
-  - *Everyone else:* **Post to Guild** sends a short plain-text list of summon offers, cheapest first, to guild chat. You can also turn on auto-reply, so that when someone types `!summons` or `!travel` in guild chat, one TravelShare user answers. Portals are never posted to guild chat. Guildmates running TravelShare still get them through the hidden add-on channel.
+  - *Everyone else:* **Post to Guild** sends a short plain-text list of summon offers (seller, destinations, price), cheapest first, to guild chat. You can also turn on auto-reply, so that when someone types `!summons` or `!travel` in guild chat, one TravelShare user answers. Portals are never posted to guild chat. Guildmates running TravelShare still get them through the hidden add-on channel.
 
 ## The window
 
-Open it with `/ts` or the minimap button.
+Open it with `/ts` or the minimap button. Close it with the **x**, Escape, or a right-click anywhere on the window outside a listing.
 
 Listings are filed into collapsible folders. Click a folder to open or close it. Each folder shows how many listings it has and the cheapest price inside. **Expand all** / **Collapse all** sets every folder at once.
 
@@ -34,11 +36,12 @@ Listings are filed into collapsible folders. Click a folder to open or close it.
 | World bosses | Each boss | World bosses › Azuregos |
 | Capital cities | Summons to a capital | Capital cities › Orgrimmar |
 | Eastern Kingdoms / Kalimdor | Each zone; towns are filed under their zone | Eastern Kingdoms › Badlands (*Kargath*) |
+| Other zones | WoW Forever's zones outside the two continents | Other zones › Mount Hyjal |
 | Events | Gurubashi Arena, Darkmoon Faire | |
 | No destination given | Summon ads that don't name a place | |
 | Portals | Each capital city | Portals › Ironforge |
 
-A listing with several destinations (*"summons Gadgetzan / ZF"*) appears in every matching folder.
+Summon folders come first and portals are listed last. A listing with several destinations (*"summons Gadgetzan / ZF"*) appears in every matching folder.
 
 Ways to find a summon quickly:
 - **Search box:** matches zones, towns, dungeons and raids, including their nicknames (`BRD`, `XR`, `LHC`, `ZF`), plus seller names and the ad text. Matching folders open automatically, and when you search a place, only that place's folder is shown.
@@ -47,12 +50,14 @@ Ways to find a summon quickly:
 
 | Seller | Type | Destinations | Price | Seen | From cache |
 |---|---|---|---|---|---|
-| Class-coloured name | Portal / Summon icon | e.g. Kargath, Blackrock Depths | Shown in coins; free / tips / unknown | Time since the seller's last ad | **You**, or the guildmate who saw it (*Ann via Bob* if it was relayed) |
+| Class-coloured name | Portal / Summon icon | e.g. Kargath, Blackrock Depths | Shown in coins; free / tips / unknown | Time since the seller's last ad | *via You*, or *via* the guildmate who saw the ad, in their class colour |
+
+Guildmates' classes come from the guild roster and from chat. A name whose class isn't known yet shows in white.
 
 - Inside each folder, listings are sorted by **price** by default, cheapest first, with "tips" and unknown prices last. Click any column header to sort by it; click again to reverse.
 - Hover a row to see the seller's full message, the city and channel it came from, and when it expires.
 - **Left-click** a row to open a whisper to the seller.
-- **Right-click** a row for a menu: **Whisper "inv"** sends the seller the word *inv* so they invite you; **Open whisper** opens a whisper to type your own message. **Share in guild chat** posts that one listing (seller, destinations, price, age and their ad) to guild chat. It is greyed out on portal listings, since only summons go to guild chat. Click anywhere else or press Escape to close it.
+- **Right-click** a row for a menu: **Whisper "inv"** sends the seller the word *inv* so they invite you; **Open whisper** opens a whisper to type your own message. **Share in guild chat** posts that one listing to guild chat, like `[TravelShare] Summons BRD 2g - /w Linklock - seen 45s ago`. It is greyed out on portal listings, since only summons go to guild chat. Click anywhere else or press Escape to close it.
 
 ## Selling summons
 
@@ -113,11 +118,19 @@ Open settings with the **Settings** button, a right-click on the minimap button,
 
 ## Install
 
-Copy the `TravelShare` folder into `World of Warcraft/_forever_/Interface/AddOns/` (WoW Forever), or into `_classic_era_/Interface/AddOns/` for Classic Era.
+1. Download `TravelShare-<version>.zip` from the [latest release](https://github.com/winfamy/travelshare/releases/latest).
+2. Unzip it into `World of Warcraft/_forever_/Interface/AddOns/` (WoW Forever), or `_classic_era_/Interface/AddOns/` for Classic Era, so you end up with `AddOns/TravelShare/TravelShare.toc`.
+3. Restart the game, or `/reload` if it was already running.
+
+Everyone in the guild should run the same version. Older versions on WoW Forever sent only first names, so guildmates' listings could show without a surname or class colour.
 
 The `.toc` lists Interface `16001` (WoW Forever 1.60.1) and `11507` (Classic Era 1.15.7). After a client patch, check the new build in `World of Warcraft/.build.info`. Version `1.60.2`, for example, becomes Interface `16002`. Then update `## Interface:` in `TravelShare.toc`.
 
 On the Forever client's modern engine, some chat data can arrive as protected "secret" values. TravelShare skips those messages rather than raising errors.
+
+**Found a bug or a place TravelShare doesn't recognise?** [Open an issue](https://github.com/winfamy/travelshare/issues/new/choose) and pick the bug report or "missing place or nickname" form. For a bug, include the output of `/ts debug` if you can.
+
+WoW Forever characters have a first and last name (*Panduh Ret*), and the surname sits where the realm name would be. TravelShare uses the full name everywhere: in chat, in sync, and when matching guildmates for class colours.
 
 ## How sharing works
 
@@ -152,8 +165,8 @@ GitHub Actions runs these specs on every push to `main` and on every pull reques
 1. Bump `## Version:` in `TravelShare/TravelShare.toc` (and `## Interface:` after a client patch), then commit.
 2. Tag that commit with the same version and push the tag:
    ```
-   git tag v1.0.0
-   git push origin main v1.0.0
+   git tag v1.0.1
+   git push origin main v1.0.1
    ```
 3. `.github/workflows/release.yml` then:
    - runs the specs;
