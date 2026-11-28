@@ -67,28 +67,101 @@ function ns.Debug(...)
     if ns.db and ns.db.settings.debug then print("|cff888888TravelShare[dbg]|r:", ...) end
 end
 
+-- Names come in two shapes. Standard clients: "Name-Realm". WoW Forever: "First Last", where the
+-- surname sits in the realm slot (chat senders arrive as "Panduh Ret", but UnitName("player")
+-- is only "Panduh" and GetNormalizedRealmName() is empty).
+local function hasQualifier(name) return name:find("[%- ]") ~= nil end
+
 function ns.FullName(name)
     if not name or name == "" then return nil end
-    if name:find("-", 1, true) then return name end
+    if hasQualifier(name) then return name end
     local realm = GetNormalizedRealmName and GetNormalizedRealmName()
     if realm and realm ~= "" then return name .. "-" .. realm end
     return name
 end
+
+-- Comparison key that treats "Panduh Ret", "Panduh-Ret" and "panduh ret" as the same player.
+function ns.NameKey(name)
+    if type(name) ~= "string" or name == "" then return nil end
+    return (name:lower():gsub("%-", " "))
+end
+
+-- Class file name ("MAGE") for a player we know: guild roster, yourself, or anyone whose class
+-- we've seen in chat. Used to class-colour names that only arrive as text (e.g. guild sync).
+local knownClass = {}
+-- First name -> class, as a fallback when one side only has the first name. Set to false when
+-- two known players share a first name with different classes, so we never guess wrong.
+local knownFirst = {}
+function ns.NoteClass(name, class)
+    local key = ns.NameKey(ns.FullName(name))
+    if not key or type(class) ~= "string" or class == "" then return end
+    knownClass[key] = class
+    local first = key:match("^[^ ]+")
+    if knownFirst[first] == nil then knownFirst[first] = class
+    elseif knownFirst[first] ~= class then knownFirst[first] = false end
+end
+function ns.ClassOf(name)
+    local full = ns.FullName(name)
+    local key = ns.NameKey(full)
+    if not key then return nil end
+    if knownClass[key] then return knownClass[key] end
+    local first = knownFirst[key:match("^[^ ]+")]
+    if first then return first end
+    if key == ns.NameKey(ns.Me()) and UnitClass then
+        local _, class = UnitClass("player")
+        return class
+    end
+end
+local function scanRoster()
+    if not (IsInGuild and IsInGuild() and GetNumGuildMembers and GetGuildRosterInfo) then return end
+    for i = 1, (GetNumGuildMembers()) or 0 do
+        local name, _, _, _, _, _, _, _, _, _, classFile = GetGuildRosterInfo(i)
+        if name and not ns.IsSecret(name, classFile) then ns.NoteClass(name, classFile) end
+    end
+end
+do
+    local f = CreateFrame("Frame")
+    f:RegisterEvent("GUILD_ROSTER_UPDATE")
+    f:RegisterEvent("PLAYER_GUILD_UPDATE")
+    f:SetScript("OnEvent", function()
+        scanRoster()
+        if ns.Fire then ns.Fire("CACHE_CHANGED") end
+    end)
+end
+ns.ScanRoster = scanRoster
 
 function ns.ShortName(name)
     if not name then return "?" end
     return Ambiguate and Ambiguate(name, "short") or (name:match("^[^-]+") or name)
 end
 
--- "Name-Realm". Only cached once the realm is known: early in loading the realm can be missing,
--- and caching "Name" then would make per-character settings miss after the next login.
+-- Your name as other players' clients see it: "Name-Realm", or on WoW Forever "First Last"
+-- (the surname comes back as the realm). Only cached once the second part is known: early in
+-- loading it can be missing, and caching "Name" then would make name checks miss.
 function ns.Me()
     if ns.me then return ns.me end
     local n = UnitName("player")
     if not n or ns.IsSecret(n) then return nil end
     local full = ns.FullName(n)
-    if full and full:find("-", 1, true) then ns.me = full end
+    if full == n then
+        local _, surname = nil, nil
+        if UnitFullName then _, surname = UnitFullName("player") end
+        if (not surname or surname == "") and GetRealmName then surname = GetRealmName() end
+        if type(surname) == "string" and surname ~= "" and not ns.IsSecret(surname) then
+            full = n .. " " .. surname
+        end
+    end
+    if full and hasQualifier(full) then ns.me = full end
     return full
+end
+
+-- Fix a name saved by an older version with only the first part ("Panduh") when we know the
+-- full one ("Panduh Ret"): the full name must start with the short one.
+function ns.CompleteName(short, full)
+    if type(short) ~= "string" or type(full) ~= "string" or hasQualifier(short) then return short end
+    local head = full:match("^([^%- ]+)[%- ]")
+    if head and head == short then return full end
+    return short
 end
 
 -- Stable per-character key for settings: the player GUID, else "Name-Realm".
@@ -269,6 +342,7 @@ local function handleChat(source, text, sender, guid, channelLabel)
     local global = GLOBAL_SOURCES[source]
 
     local class = senderClass(guid)
+    if class and not ns.IsSecret(class) then ns.NoteClass(sender, class) end
     local result = ns.Parser.Parse(text, class, ns.db.settings.requireClass)
     if not result then
         if handleRequest(source, text, sender, class, dbg, label) then return end
@@ -362,6 +436,11 @@ frame:SetScript("OnEvent", function(_, event, ...)
         ns.Fire("DB_READY")
     elseif event == "PLAYER_LOGIN" then
         ns.Me()
+        -- Ask the server for the roster so guildmates' names can be class-coloured.
+        if C_GuildInfo and C_GuildInfo.GuildRoster then pcall(C_GuildInfo.GuildRoster)
+        elseif GuildRoster then pcall(GuildRoster) end
+        scanRoster()
+        ns.Cache:RepairNames()
         ns.Cache:Prune()
         ns.Fire("LOGIN")
     elseif event == "PLAYER_LOGOUT" then

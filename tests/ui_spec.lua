@@ -214,6 +214,18 @@ ok, err = pcall(function() ns.UI:Toggle() end)
 check("open main window", ok, err)
 local main = ns.UI:Frame()
 check("main window shown", main and main:IsShown())
+ok, err = pcall(function()
+    main.scripts.OnMouseUp(main, "LeftButton")
+    assert(main:IsShown(), "left click keeps it open")
+    main.scripts.OnMouseUp(main, "RightButton")
+    assert(not main:IsShown(), "right click on window closes")
+    ns.UI:Toggle()
+    main.bar.scripts.OnMouseUp(main.bar, "RightButton")
+    assert(not main:IsShown(), "right click on title bar closes")
+    ns.UI:Toggle()
+    assert(main:IsShown(), "reopened")
+end)
+check("right-click closes main window", ok, err)
 
 ok, err = pcall(function()
     for _, key in ipairs({ "price", "seen", "seller", "kind", "source" }) do
@@ -307,6 +319,60 @@ ok, err = pcall(function()
     C_ChatInfo.SendChatMessage = nil
 end)
 check("row clicks and menu", ok, err)
+
+ok, err = pcall(function()
+    local src = ns.UI.Util.sourceString
+    -- Guildmate known from chat: "via Name" in their class colour, nothing else.
+    ns.NoteClass("Locky-Realm", "WARLOCK")
+    local s = src({ source = "Locky-Realm", relayedBy = "Ann-Realm" })
+    assert(s:find("via|r |cff9980e6Locky|r", 1, true), s)
+    assert(not s:find("Ann", 1, true), "relayer not shown: " .. s)
+    -- Yourself: "via You" in your class colour (MAGE stub).
+    local me = src({ source = ns.Me() })
+    assert(me:find("|cff66ccffYou|r", 1, true), me)
+    -- Unknown class falls back to plain text colour.
+    local u = src({ source = "Stranger-Realm" })
+    assert(u:find("Stranger|r", 1, true) and u:find("via", 1, true), u)
+    -- Guild roster scan feeds the lookup.
+    local realIn, realNum, realInfo = IsInGuild, GetNumGuildMembers, GetGuildRosterInfo
+    GetNumGuildMembers = function() return 1 end
+    GetGuildRosterInfo = function() return "Rostered-Realm", "", 0, 60, "Mage", "", "", "", true, 0, "MAGE" end
+    ns.ScanRoster()
+    assert(ns.ClassOf("Rostered-Realm") == "MAGE", "roster class")
+    IsInGuild, GetNumGuildMembers, GetGuildRosterInfo = realIn, realNum, realInfo
+end)
+check("via Name, class coloured", ok, err)
+
+-- WoW Forever names: "First Last" with the surname in the realm slot.
+ok, err = pcall(function()
+    local realNorm, realMe, realUN = GetNormalizedRealmName, ns.me, UnitName
+    GetNormalizedRealmName = function() return nil end
+    GetRealmName = function() return "Shi" end
+    UnitName = function() return "Fs" end
+    ns.me = nil
+    assert(ns.Me() == "Fs Shi" and ns.me == "Fs Shi", "own full name: " .. tostring(ns.Me()))
+    assert(ns.FullName("Panduh Ret") == "Panduh Ret", "space name kept")
+    assert(ns.CompleteName("Panduh", "Panduh Ret") == "Panduh Ret", "complete short name")
+    assert(ns.CompleteName("Pan", "Panduh Ret") == "Pan", "only whole first names")
+    assert(ns.CompleteName("Panduh Ret", "Other Guy") == "Panduh Ret", "full names untouched")
+    -- Roster names in either shape match the synced name.
+    ns.NoteClass("Panduh-Ret", "WARLOCK")
+    assert(ns.ClassOf("Panduh Ret") == "WARLOCK", "roster hyphen vs space")
+    -- Saved listings from older versions get repaired.
+    local saved = ns.db.cache
+    ns.db.cache = {
+        a = { seller = "X Y", kind = "summon", source = "Panduh", relayedBy = "Panduh Ret", seenAt = time() },
+        b = { seller = "Z W", kind = "summon", source = "Fs", seenAt = time() },
+    }
+    ns.Cache:RepairNames()
+    assert(ns.db.cache.a.source == "Panduh Ret" and ns.db.cache.a.relayedBy == nil, "relayed repaired")
+    assert(ns.db.cache.b.source == "Fs Shi", "own repaired: " .. tostring(ns.db.cache.b.source))
+    local s = ns.UI.Util.sourceString(ns.db.cache.a)
+    assert(s:find("Panduh Ret|r", 1, true) and not s:find("|cffffffffPanduh", 1, true), s)
+    ns.db.cache = saved
+    GetNormalizedRealmName, ns.me, UnitName, GetRealmName = realNorm, realMe, realUN, nil
+end)
+check("Forever First Last names", ok, err)
 
 -- Clicking a folder row collapses it; clicking again opens it.
 ok, err = pcall(function()

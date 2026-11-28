@@ -152,8 +152,8 @@ GitHub Actions runs these specs on every push to `main` and on every pull reques
 1. Bump `## Version:` in `TravelShare/TravelShare.toc` (and `## Interface:` after a client patch), then commit.
 2. Tag that commit with the same version and push the tag:
    ```
-   git tag v0.4.1
-   git push origin main v0.4.1
+   git tag v1.0.0
+   git push origin main v1.0.0
    ```
 3. `.github/workflows/release.yml` then:
    - runs the specs;

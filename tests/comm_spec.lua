@@ -177,6 +177,20 @@ check("relayedBy recorded", r and r.relayedBy == "Ann-Realm", r and r.relayedBy)
 local wireAge = tonumber(wire:match("^A\t1\t[^\t]*\t[^\t]*\t[^\t]*\t[^\t]*\t(%d+)"))
 check("age preserved", r and wireAge and (time() - r.seenAt) == wireAge, r and (time() - r.seenAt))
 check("msg preserved", r and r.msg:find("1g each", 1, true) ~= nil, r and r.msg)
+do
+    -- WoW Forever: an older client sends its first name only ("Panduh") as the source,
+    -- while the sender arrives as "Panduh Ret". The full name wins and isn't a relay.
+    local f = {}
+    for v in (wire .. "\t"):gmatch("([^\t]*)\t") do f[#f + 1] = v end
+    f[3] = "Seller Two"; f[12] = "Panduh"
+    clock = clock + 3
+    addonFrom("Panduh Ret", table.concat(f, "\t"))
+    local p = ns.Cache:Get("Seller Two", "portal")
+    check("short source completed from sender", p and p.source == "Panduh Ret" and p.relayedBy == nil,
+        p and (tostring(p.source) .. " / " .. tostring(p.relayedBy)))
+    ns.db.cache[ns.Cache.Key("Seller Two", "portal")] = nil
+    clock = clock - 3
+end
 
 -- Older duplicate is ignored.
 check("stale relay rejected", ns.Cache:Upsert({ seller = "Bobmage-Realm", kind = "portal", dests = {}, seenAt = r.seenAt - 100, source = "X-Realm" }, false, "X-Realm") == false)

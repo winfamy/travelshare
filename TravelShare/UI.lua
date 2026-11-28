@@ -67,14 +67,19 @@ local function priceString(e)
     return T.Hex(C.dim) .. "-|r"
 end
 
+-- "via Name", with the name in its class colour (the player whose cache it came from).
 local function sourceString(e)
-    local me = ns.Me()
-    local src = e.source == me and (T.Hex(C.accent) .. "You|r") or ns.ShortName(e.source)
-    if e.relayedBy and e.relayedBy ~= e.source then
-        local via = e.relayedBy == me and "you" or ns.ShortName(e.relayedBy)
-        src = src .. " " .. T.Hex(C.dim) .. "via " .. via .. "|r"
+    local name = e.source
+    local label = name == ns.Me() and "You" or ns.ShortName(name)
+    local class = ns.ClassOf(name)
+    local hex
+    if class and RAID_CLASS_COLORS and RAID_CLASS_COLORS[class] then
+        local r, g, b = classColor(class)
+        hex = T.Hex({ r, g, b })
+    else
+        hex = T.Hex(C.text)
     end
-    return src
+    return T.Hex(C.dim) .. "via|r " .. hex .. label .. "|r"
 end
 
 -------------------------------------------------------------------------------
@@ -201,7 +206,7 @@ function UI:RowMenu() return menu end
 
 -- Shared with the Sell Summons window and the alert.
 UI.Util = {
-    classColor = classColor, coins = coins, priceString = priceString,
+    classColor = classColor, coins = coins, priceString = priceString, sourceString = sourceString,
     whisper = whisper, openMenu = openMenu, closeMenu = closeMenu,
 }
 
@@ -252,7 +257,7 @@ local function entryTooltip(self, e)
     local chan = ns.CHANNEL_NAMES[e.channel] or "?"
     local where = e.city and (" in " .. e.city .. " (" .. chan .. ")") or (" in " .. chan)
     GameTooltip:AddDoubleLine("Seen", ns.FormatAge(time() - e.seenAt) .. " ago" .. where, m[1], m[2], m[3], 1, 1, 1)
-    GameTooltip:AddDoubleLine("From cache of", sourceString(e), m[1], m[2], m[3], 1, 1, 1)
+    GameTooltip:AddDoubleLine("Shared", sourceString(e), m[1], m[2], m[3], 1, 1, 1)
     local left = ns.db.settings.ttl - (time() - e.seenAt)
     GameTooltip:AddDoubleLine("Expires in", ns.FormatAge(left), m[1], m[2], m[3], 1, 1, 1)
     GameTooltip:AddLine(" ")
@@ -523,6 +528,13 @@ local function build()
     end
     local pos = ns.db.settings.pos
     if pos then frame:SetPoint(pos[1], UIParent, pos[2], pos[3], pos[4]) else frame:SetPoint("CENTER") end
+    -- Right-click on the window (title bar or any empty space) closes it. Rows keep their
+    -- own right-click menu, since buttons take the click before it reaches the window.
+    local function rightClose(_, button)
+        if button == "RightButton" then frame.close:GetScript("OnClick")(frame.close) end
+    end
+    frame:SetScript("OnMouseUp", rightClose)
+    frame.bar:SetScript("OnMouseUp", rightClose)
 
     -- Status line
     statusDot = frame:CreateTexture(nil, "ARTWORK")

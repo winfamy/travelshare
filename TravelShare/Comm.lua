@@ -168,7 +168,8 @@ local function decodeAnnounce(f, sender)
         priceText = f[9] ~= "" and f[9] or nil,
         city      = f[10] ~= "" and f[10] or nil,
         channel   = f[11] ~= "" and f[11] or nil,
-        source    = (f[12] and f[12] ~= "") and f[12] or sender,
+        -- Older versions on WoW Forever sent only the first name ("Panduh"); the sender has it all.
+        source    = (f[12] and f[12] ~= "") and ns.CompleteName(f[12], sender) or sender,
         msg       = f[13] or "",
         seenAt    = time() - age,
     }

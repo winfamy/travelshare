@@ -22,6 +22,19 @@ end
 
 function Cache:TTL() return ns.db.settings.ttl end
 
+-- Older versions on WoW Forever saved first names only ("Panduh", or yours as "Fs"). Complete
+-- them from the guildmate who relayed the listing, or from your own full name.
+function Cache:RepairNames()
+    local me, short = ns.Me(), UnitName and UnitName("player")
+    for _, e in pairs(ns.db.cache) do
+        if e.source then
+            if e.relayedBy then e.source = ns.CompleteName(e.source, e.relayedBy) end
+            if me and e.source == short then e.source = me end
+            if e.relayedBy == e.source then e.relayedBy = nil end
+        end
+    end
+end
+
 function Cache:IsFresh(e, now)
     return e and ((now or time()) - e.seenAt) <= self:TTL()
 end
