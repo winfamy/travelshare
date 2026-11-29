@@ -29,6 +29,8 @@ function Cache:TTL() return ns.db.settings.ttl end
 function Cache:RepairNames()
     local me, short = ns.Me(), UnitName and UnitName("player")
     for _, e in pairs(ns.db.cache) do
+        -- 1.1.0 took trade chat as local; it's shared by every capital, so the zone is a guess.
+        if e.channel == "T" then e.fromZone = nil end
         if e.source then
             if e.relayedBy then e.source = ns.CompleteName(e.source, e.relayedBy) end
             if me and e.source == short then e.source = me end
@@ -51,6 +53,7 @@ function Cache:Upsert(entry, isLocal, relayedBy)
     if entry.seenAt > now + 60 then entry.seenAt = now end -- clamp nonsense from clock skew
 
     local k = key(entry.seller, entry.kind)
+    if self:IsHidden(entry, k, isLocal) then return false end
     local tomb = ns.db.closed[k]
     if tomb and entry.seenAt <= tomb then return false end
 
@@ -115,6 +118,56 @@ function Cache:Close(seller, kind, at, isLocal)
     return changed
 end
 
+-- Hidden ads (middle-click): ns.db.hidden[seller|kind] = { [ad text] = last time it was blocked }.
+-- The same seller posting the exact same text stays hidden, from chat and from guild syncs.
+-- A different ad from them shows as usual. An ad text is forgotten a day after it was last seen.
+local HIDE_KEEP = 24 * 3600
+local WIRE_PREFIX_MIN = 100 -- guild messages can cut long ad text short; match on a long prefix
+
+local function adText(s)
+    s = tostring(s or ""):gsub("[\t\r\n%z]", " ")
+    return (s:gsub("^%s+", ""):gsub("%s+$", ""))
+end
+Cache.AdText = adText
+
+function Cache:IsHidden(entry, k, isLocal)
+    local texts = ns.db.hidden[k or key(entry.seller, entry.kind)]
+    if not texts then return false end
+    local msg = adText(entry.msg)
+    if msg == "" then return false end
+    local hit = texts[msg] and msg
+    if not hit and not isLocal and #msg >= WIRE_PREFIX_MIN then
+        for t in pairs(texts) do
+            if #t > #msg and t:sub(1, #msg) == msg then hit = t; break end
+        end
+    end
+    if not hit then return false end
+    texts[hit] = math.max(texts[hit], math.min(entry.seenAt or 0, time()))
+    return true
+end
+
+-- You removed a listing yourself (middle-click). Only your cache changes; nothing is sent to the
+-- guild. The seller's ad text is hidden from then on (see above). The tombstone also makes copies
+-- of that sighting bounce off; a few seconds of slack cover age rounding over the wire.
+local REMOVE_SLACK = 5
+function Cache:Remove(seller, kind)
+    local k = key(seller, kind)
+    local e = ns.db.cache[k]
+    if not e then return false end
+    ns.db.cache[k] = nil
+    local msg = adText(e.msg)
+    if msg ~= "" then
+        local texts = ns.db.hidden[k] or {}
+        ns.db.hidden[k] = texts
+        texts[msg] = time()
+    end
+    local at = time() + REMOVE_SLACK
+    local t = ns.db.closed[k]
+    if not t or t < at then ns.db.closed[k] = at end
+    ns.Fire("CACHE_CHANGED")
+    return true
+end
+
 function Cache:Prune()
     local now, ttl = time(), self:TTL()
     local changed = false
@@ -126,6 +179,12 @@ function Cache:Prune()
     end
     for k, t in pairs(ns.db.closed) do
         if now - t > ttl then ns.db.closed[k] = nil end
+    end
+    for k, texts in pairs(ns.db.hidden) do
+        for msg, t in pairs(texts) do
+            if now - t > HIDE_KEEP then texts[msg] = nil end
+        end
+        if not next(texts) then ns.db.hidden[k] = nil end
     end
     if changed then ns.Fire("CACHE_CHANGED") end
 end

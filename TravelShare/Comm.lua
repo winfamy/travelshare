@@ -185,7 +185,8 @@ local function decodeAnnounce(f, sender)
         source    = (f[12] and f[12] ~= "") and ns.CompleteName(f[12], sender) or sender,
         msg       = f[13] or "",
         from      = csvList(f[14]),
-        fromZone  = (f[15] and f[15] ~= "") and f[15] or nil,
+        -- 1.1.0 also filled this in for trade chat, which every capital shares; ignore that.
+        fromZone  = (f[15] and f[15] ~= "" and f[11] ~= "T") and f[15] or nil,
         seenAt    = time() - age,
     }
 end

@@ -246,6 +246,7 @@ local function browseOpts()
     return {
         filter = s.filter, region = s.region, query = query,
         sortKey = s.sortKey, sortAsc = s.sortAsc, collapsed = s.collapsed,
+        here = ns.Browse.Here(),
     }
 end
 
@@ -281,6 +282,7 @@ local function entryTooltip(self, e)
     GameTooltip:AddDoubleLine("Expires in", ns.FormatAge(left), m[1], m[2], m[3], 1, 1, 1)
     GameTooltip:AddLine(" ")
     GameTooltip:AddLine("Left-click: whisper   Right-click: menu", C.accent[1], C.accent[2], C.accent[3])
+    GameTooltip:AddLine("Middle-click: hide this ad", C.muted[1], C.muted[2], C.muted[3])
     GameTooltip:Show()
 end
 
@@ -304,7 +306,20 @@ local function rowOnClick(self, button)
     ns.Channels:OnUserClick()
     if node.kind == "entry" then
         GameTooltip:Hide()
-        if button == "RightButton" then openMenu(node.entry) else closeMenu(); whisper(node.entry.seller) end
+        if button == "RightButton" then
+            openMenu(node.entry)
+        elseif button == "MiddleButton" then
+            -- Remove from your cache only, and hide that seller's exact ad text from now on.
+            closeMenu()
+            local e = node.entry
+            if ns.Cache:Remove(e.seller, e.kind) then
+                T.Sound("IG_MAINMENU_OPTION_CHECKBOX_OFF")
+                ns.Print(("Hid %s's %s ad. The same message from them stays hidden; a different ad still shows."):format(
+                    ns.ShortName(e.seller), e.kind == "portal" and "portal" or "summon"))
+            end
+        else
+            closeMenu(); whisper(node.entry.seller)
+        end
     else
         T.Sound("U_CHAT_SCROLL_BUTTON")
         toggleFolder(node.key, self.index)
@@ -317,7 +332,7 @@ local function createRow(parent, i)
     row:SetHeight(ROW_H)
     row:SetPoint("TOPLEFT", parent, "TOPLEFT", 0, -(i - 1) * ROW_H)
     row:SetPoint("RIGHT", parent, "RIGHT", 0, 0)
-    row:RegisterForClicks("LeftButtonUp", "RightButtonUp")
+    row:RegisterForClicks("LeftButtonUp", "RightButtonUp", "MiddleButtonUp")
 
     row.bg = row:CreateTexture(nil, "BACKGROUND")
     row.bg:SetAllPoints()
@@ -403,7 +418,8 @@ local function fillFolder(row, node)
     else
         row.bg:SetColorTexture(1, 1, 1, 0.03)
         row.folder:SetFont(STANDARD_TEXT_FONT, 12, "")
-        row.folder:SetTextColor(C.text[1], C.text[2], C.text[3])
+        local tc = node.here and C.accent or C.text
+        row.folder:SetTextColor(tc[1], tc[2], tc[3])
         row.folder:SetText(node.label)
         row.line:Hide()
     end

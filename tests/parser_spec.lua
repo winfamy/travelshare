@@ -60,6 +60,20 @@ local origins = {
     { "WTS ports to Org and TB, leaving UC", "ORG,TB" },
     { "WTS port to SW, IF, Darn", "SW,IF,DARN" },
     { "WTS port from UC", "" },
+    -- A place that is both a start and a destination ("UC to Org, Org to UC") is listed as a destination.
+    { "WTS ports UC to Org, Org to UC", "ORG,UC" },
+    { "WTS ports UC to Org / Org to UC 1g", "ORG,UC" },
+    { "WTS port Org to UC and UC to Org", "UC,ORG" },
+    { "WTS ports UC 2 Org, Org 2 UC", "ORG,UC" },
+    { "WTS ports UC <-> Org", "UC,ORG" },
+    { "WTS ports UC <> Org", "UC,ORG" },
+    { "WTS port to Org, UC to TB", "ORG,TB" },
+    { "WTS ports in Org to UC, TB", "UC,TB" },
+    { "WTS ports to UC and TB, in Org", "UC,TB" },
+    { "WTS portals in org", "" },
+    { "WTS ports to TB @ UC 1g", "TB" },
+    { "WTS ports at Org bank to UC", "UC" },
+    { "WTS port into Org", "ORG" },
 }
 for _, t in ipairs(origins) do
     local r = P.Parse(t[1], "MAGE", true)
@@ -71,6 +85,13 @@ local fromTests = {
     { "WTS ports from UC or TB to Org", "UC,TB" },
     { "WTS ports to Org and TB, leaving UC", "UC" },
     { "WTS port to SW, IF, Darn", "" },
+    { "WTS ports UC to Org, Org to UC", "UC,ORG" },
+    { "WTS port to Org, UC to TB", "UC" },
+    { "WTS ports UC <-> Org", "" },
+    { "WTS ports in Org to UC, TB", "ORG" },
+    { "WTS ports to UC and TB, in Org", "ORG" },
+    { "WTS portals in org", "ORG" },
+    { "WTS ports to TB @ UC 1g", "UC" },
 }
 for _, t in ipairs(fromTests) do
     local r = P.Parse(t[1], "MAGE", true)

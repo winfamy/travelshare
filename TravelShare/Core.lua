@@ -291,7 +291,9 @@ local GLOBAL_SOURCES = { summon = true }
 -- Trade only exists inside capitals, so a Trade message proves we're in one.
 local CITY_PROOF_SOURCES = { trade = true }
 -- Chats only heard near the speaker (or, for Trade, inside the same city).
-local LOCAL_SOURCES = { say = true, yell = true, trade = true }
+-- Chats you only hear from people near you. Not trade: it's shared by every capital of your
+-- faction, so a mage in Org is heard in UC too.
+local LOCAL_SOURCES = { say = true, yell = true }
 
 -- Cheap pre-check so debug output only covers messages that could be offers.
 local function looksRelevant(text)
@@ -445,6 +447,7 @@ frame:SetScript("OnEvent", function(_, event, ...)
         copyDefaults(db.settings, DEFAULTS)
         db.cache = db.cache or {}
         db.closed = db.closed or {}
+        db.hidden = db.hidden or {}
         db.requests = db.requests or {}
         ns.db = db
         ns.Fire("DB_READY")
@@ -591,7 +594,7 @@ SlashCmdList.TRAVELSHARE = function(msg)
                 r.priceText or "unknown"))
         end
     elseif cmd == "clear" then
-        wipe(ns.db.cache); wipe(ns.db.closed)
+        wipe(ns.db.cache); wipe(ns.db.closed); wipe(ns.db.hidden)
         ns.Fire("CACHE_CHANGED")
         ns.Print("Cache cleared.")
     elseif cmd == "sell" or cmd == "requests" then

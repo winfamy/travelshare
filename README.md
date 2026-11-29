@@ -39,9 +39,11 @@ Listings are filed into collapsible folders. Click a folder to open or close it.
 | Other zones | WoW Forever's zones outside the two continents | Other zones › Mount Hyjal |
 | Events | Gurubashi Arena, Darkmoon Faire | |
 | No destination given | Summon ads that don't name a place | |
-| Portals | Each capital city | Portals › Ironforge |
+| Portals | First, portals leaving from where you are; then every other portal, by destination | Portals › From Orgrimmar (you're here), Portals › Ironforge |
 
 Summon folders come first and portals are listed last. A listing with several destinations (*"summons Gadgetzan / ZF"*) appears in every matching folder.
+
+The **From <your zone> (you're here)** folder holds portals that leave from the city or zone you're standing in, either because the mage said so (*"port to TB from UC"*, *"ports in Org"*, *"@ UC"*) or because you heard them on `/say` or `/yell` there. It follows you as you move, and those portals aren't repeated in the destination folders below it.
 
 Ways to find a summon quickly:
 - **Search box:** matches zones, towns, dungeons and raids, including their nicknames (`BRD`, `XR`, `LHC`, `ZF`), plus seller names and the ad text. Matching folders open automatically, and when you search a place, only that place's folder is shown.
@@ -52,13 +54,14 @@ Ways to find a summon quickly:
 |---|---|---|---|---|---|---|
 | Class-coloured name | Portal / Summon icon | Portals: where the mage ports from | e.g. Kargath, Blackrock Depths | Shown in coins; free / tips / unknown | Time since the seller's last ad | *via You*, or *via* the guildmate who saw the ad, in their class colour |
 
-**From** (portals only) is where the mage says they're porting from (*"port to Org from UC"*). If they don't say, and you heard them on say, yell or Trade, it's the zone you heard them in, shown in grey. Otherwise it shows "-".
+**From** (portals only) is where the mage says they're porting from (*"port to Org from UC"*, *"ports in UC"*, *"at UC"*). If they don't say, and you heard them on say or yell, it's the zone you heard them in, shown in grey. Trade doesn't count, because every capital of your faction shares it. Otherwise it shows "-".
 
 Guildmates' classes come from the guild roster and from chat. A name whose class isn't known yet shows in white.
 
 - Inside each folder, listings are sorted by **price** by default, cheapest first, with "tips" and unknown prices last. Click any column header to sort by it; click again to reverse.
 - Hover a row to see the seller's full message, the city and channel it came from, and when it expires.
 - **Left-click** a row to open a whisper to the seller.
+- **Middle-click** a row to hide that ad. From then on, the same seller posting the exact same text is ignored, whether you see it in chat or a guildmate syncs it. A different ad from them still shows. Only your list changes; guildmates keep theirs. A hidden ad is forgotten a day after it was last posted, and `/ts clear` forgets them all.
 - **Right-click** a row for a menu: **Whisper "inv"** sends the seller the word *inv* so they invite you; **Open whisper** opens a whisper to type your own message. **Share in guild chat** posts that one listing to guild chat, like `[TravelShare] Summons BRD 2g - /w Linklock - seen 45s ago`. It is greyed out on portal listings, since only summons go to guild chat. Click anywhere else or press Escape to close it.
 
 ## Selling summons
@@ -167,8 +170,8 @@ GitHub Actions runs these specs on every push to `main` and on every pull reques
 1. Bump `## Version:` in `TravelShare/TravelShare.toc` (and `## Interface:` after a client patch), then commit.
 2. Tag that commit with the same version and push the tag:
    ```
-   git tag v1.1.1
-   git push origin main v1.1.1
+   git tag v1.0.1
+   git push origin main v1.0.1
    ```
 3. `.github/workflows/release.yml` then:
    - runs the specs;

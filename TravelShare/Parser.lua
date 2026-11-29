@@ -127,6 +127,14 @@ local function anyPlain(s, list)
     end
 end
 
+-- Arrows between places: "UC <-> Org" / "UC <> Org" (both ways) list both as destinations;
+-- "UC -> Org" / "UC > Org" / "UC => Org" read as "UC to Org". "@ Org" reads as "at Org".
+local function arrows(text)
+    text = gsub(text, "@", " at ")
+    text = gsub(text, "<+[%-=]*>+", " and ")
+    return (gsub(text, "[%-=]*>+", " to "))
+end
+
 -- A buyer's question about who sells (and not a seller's "anyone need one?").
 local function asksForSeller(norm)
     return anyPattern(norm, ASK_SELLER) ~= nil and anyPattern(norm, OFFER_PHRASES) == nil
@@ -223,7 +231,7 @@ end
 function P.Parse(text, class, requireClass)
     if type(text) ~= "string" or text == "" then return nil end
     local clean = stripLinks(text)
-    local norm, normCase = normalize((gsub(clean, "[%-=]*>+", " to "))) -- "UC -> Org"
+    local norm, normCase = normalize(arrows(clean)) -- "UC -> Org", "UC <-> Org"
 
     local hasPortal = anyPattern(norm, PORTAL_WORDS) ~= nil
     local hasSummon = anyPattern(norm, SUMMON_WORDS) ~= nil
@@ -313,7 +321,7 @@ local DONE_WORDS = {
 function P.ParseRequest(text, class)
     if type(text) ~= "string" or text == "" then return nil end
     local clean = stripLinks(text)
-    local norm, normCase = normalize((gsub(clean, "[%-=]*>+", " to ")))
+    local norm, normCase = normalize(arrows(clean))
 
     local hasSummon = anyPattern(norm, SUMMON_WORDS) ~= nil
     local hasLock = anyPattern(norm, LOCK_WORDS) ~= nil

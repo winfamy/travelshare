@@ -1,6 +1,7 @@
 -- TravelShare: turns the cache into a folder tree for the main window.
 --
---   Portals            > city
+--   Portals            > From <where you are>   (portals leaving from your zone or city, first)
+--                      > city                  (every other portal, by destination)
 --   Raids / Dungeons   > instance
 --   World bosses       > boss
 --   Capital cities     > city            (summons to a capital)
@@ -27,8 +28,35 @@ B.REGIONS = {
 
 local UNSPECIFIED = "Unspecified"
 
--- Where a listing is filed: list of { group = ..., sub = ... | nil }.
-function B.Placements(e)
+-- Where you are now: the capital you're in, else the zone name. nil when unknown.
+function B.Here()
+    local _, city = ns.CurrentCity()
+    if city then return city end
+    local zone = GetRealZoneText and GetRealZoneText()
+    if type(zone) ~= "string" or zone == "" or ns.IsSecret(zone) then return nil end
+    return zone
+end
+
+-- True when a portal listing leaves from `here`: the place the mage named ("from UC"), or the
+-- zone they were heard in on a local chat.
+function B.LeavesFrom(e, here)
+    if e.kind ~= "portal" or not here then return false end
+    local h = here:lower()
+    if e.from and #e.from > 0 then
+        for _, id in ipairs(e.from) do
+            local loc = ns.Locations.byId[id]
+            if loc and loc.name:lower() == h then return true end
+        end
+        return false
+    end
+    return type(e.fromZone) == "string" and e.fromZone:lower() == h
+end
+
+function B.HereLabel(here) return "From " .. here .. " (you're here)" end
+
+-- Where a listing is filed: list of { group = ..., sub = ... | nil }. here = B.Here() (optional):
+-- portals leaving from there go only in the "From <here>" folder.
+function B.Placements(e, here)
     local L = ns.Locations
     local out, seen = {}, {}
     local function put(group, sub, loc)
@@ -42,7 +70,15 @@ function B.Placements(e)
         if loc then p.locs[#p.locs + 1] = loc end
     end
     local dests = e.dests or {}
-    if e.kind == "portal" then
+    if e.kind == "portal" and B.LeavesFrom(e, here) then
+        put("portal", B.HereLabel(here), L.ByName(here))
+        local p = out[1]
+        p.here = true
+        for _, id in ipairs(dests) do
+            local loc = L.byId[id]
+            if loc then p.locs[#p.locs + 1] = loc end
+        end
+    elseif e.kind == "portal" then
         for _, id in ipairs(dests) do
             if id == "ALL" then
                 put("portal", "All cities")
@@ -97,15 +133,16 @@ local function placementMatches(p, q)
 end
 
 local function subLess(a, b)
+    if (a.here or false) ~= (b.here or false) then return a.here == true end
     if a.label == UNSPECIFIED then return false end
     if b.label == UNSPECIFIED then return true end
     return a.label < b.label
 end
 
--- opts: filter, region, query, sortKey, sortAsc, collapsed (set of keys)
+-- opts: filter, region, query, sortKey, sortAsc, collapsed (set of keys), here (B.Here())
 -- Returns rows, matchedCount. Row kinds:
 --   { kind = "group", key, group, label, count, minPrice, collapsed }
---   { kind = "sub",   key, group, label, count, minPrice, collapsed }
+--   { kind = "sub",   key, group, label, count, minPrice, collapsed, here }
 --   { kind = "entry", entry, level }   level 1 = directly under a group, 2 = under a sub-folder
 function B.Build(opts)
     local q = (opts.query or ""):lower():gsub("^%s+", ""):gsub("%s+$", "")
@@ -118,7 +155,7 @@ function B.Build(opts)
 
     for _, e in ipairs(entries) do
         if entryMatches(e, q) then
-            local places = B.Placements(e)
+            local places = B.Placements(e, opts.here)
             -- If the query names a place, only file the listing under folders that match it,
             -- unless the query matched the seller/message rather than a folder.
             local anyPlace = false
@@ -140,7 +177,7 @@ function B.Build(opts)
                     if p.sub then
                         local s = g.subs[p.sub]
                         if not s then
-                            s = { label = p.sub, entries = {}, count = 0 }
+                            s = { label = p.sub, entries = {}, count = 0, here = p.here }
                             g.subs[p.sub] = s
                         end
                         s.entries[#s.entries + 1] = e
@@ -174,7 +211,7 @@ function B.Build(opts)
                     local skey = "s:" .. gk .. "|" .. s.label
                     local subCollapsed = not searching and collapsed[skey] or false
                     rows[#rows + 1] = {
-                        kind = "sub", key = skey, group = gk, label = s.label,
+                        kind = "sub", key = skey, group = gk, label = s.label, here = s.here,
                         count = s.count, minPrice = s.minPrice, collapsed = subCollapsed,
                     }
                     if not subCollapsed then

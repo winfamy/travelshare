@@ -137,7 +137,7 @@ trade("WTS summons, whisper me where", "Vaguelock", "WARLOCK")
 local function build(o)
     o = o or {}
     return ns.Browse.Build({ filter = o.filter or "all", region = o.region or "all", query = o.query or "",
-        sortKey = "price", sortAsc = true, collapsed = o.collapsed or {} })
+        sortKey = "price", sortAsc = true, collapsed = o.collapsed or {}, here = o.here })
 end
 local function find(rowsList, kind, label, group)
     for i, r in ipairs(rowsList) do
@@ -206,6 +206,67 @@ do
     local c3 = build({ query = "kargath", collapsed = { ["g:ek"] = true } })
     check("search opens collapsed folders", #entriesAfter(c3, (find(c3, "sub", "Badlands"))) == 1)
 end
+
+-- Portals leaving from where you are get their own folder, first under Portals.
+ok, err = pcall(function()
+    local now, added = time(), {}
+    local function put(seller, t)
+        t.seller, t.kind, t.seenAt, t.class, t.msg = seller, "portal", now, "MAGE", "test"
+        local k = ns.Cache.Key(seller, "portal")
+        ns.db.cache[k] = t
+        added[#added + 1] = k
+    end
+    put("Hereone", { from = { "UC" }, dests = { "ORG" }, price = 100 })     -- said "from UC"
+    put("Heretwo", { fromZone = "Undercity", dests = { "TB" }, price = 200 }) -- heard in UC
+    put("Elsewhere", { fromZone = "Stormwind City", dests = { "IF" } })
+    put("Saidorg", { from = { "ORG" }, fromZone = nil, dests = { "UC" } })   -- named origin wins
+
+    local B = ns.Browse
+    assert(B.LeavesFrom(ns.db.cache[added[1]], "Undercity"), "from code")
+    assert(B.LeavesFrom(ns.db.cache[added[2]], "undercity"), "fromZone, any case")
+    assert(not B.LeavesFrom(ns.db.cache[added[3]], "Undercity"), "other zone")
+    assert(not B.LeavesFrom(ns.db.cache[added[4]], "Undercity"), "other named origin")
+    assert(not B.LeavesFrom({ kind = "summon", fromZone = "Undercity" }, "Undercity"), "summons never")
+    assert(not B.LeavesFrom(ns.db.cache[added[1]], nil), "unknown location")
+
+    local t = build({ here = "Undercity" })
+    local gi = find(t, "group", "Portals")
+    local hi, hrow = find(t, "sub", "From Undercity (you're here)", "portal")
+    assert(gi and hi == gi + 1, "here folder is first under Portals: " .. tostring(hi) .. " vs " .. tostring(gi))
+    assert(hrow.here and hrow.count == 2, "here folder count " .. tostring(hrow and hrow.count))
+    local names = entriesAfter(t, hi)
+    table.sort(names)
+    assert(table.concat(names, ",") == "Hereone,Heretwo", table.concat(names, ","))
+    -- Those listings aren't repeated in the destination folders below.
+    for _, r in ipairs(t) do
+        if r.kind == "entry" and r.level == 2 and r ~= t[hi + 1] and r ~= t[hi + 2] then
+            local n = ns.ShortName(r.entry.seller)
+            assert(n ~= "Hereone" and n ~= "Heretwo", n .. " listed twice")
+        end
+    end
+    local _, ifr = find(t, "sub", "Ironforge", "portal")
+    assert(ifr, "other portals still filed by destination")
+    -- Search for the destination still finds a listing in the here folder.
+    local s1 = build({ here = "Undercity", query = "thunder" })
+    local si = find(s1, "sub", "From Undercity (you're here)", "portal")
+    assert(si and entriesAfter(s1, si)[1] == "Heretwo", "search by destination")
+    -- Collapsing it works like any folder.
+    local c = build({ here = "Undercity", collapsed = { ["s:portal|From Undercity (you're here)"] = true } })
+    local ci = find(c, "sub", "From Undercity (you're here)", "portal")
+    assert(ci and (not c[ci + 1] or c[ci + 1].kind ~= "entry"), "collapsible")
+    -- Without a location there's no here folder.
+    assert(not find(build(), "sub", "From Undercity (you're here)"), "no here without location")
+    -- B.Here: capital name, else the zone.
+    assert(B.Here() == "Orgrimmar", tostring(B.Here()))
+    local realMap, realZone = C_Map.GetBestMapForUnit, GetRealZoneText
+    C_Map.GetBestMapForUnit = function() return 99999 end
+    GetRealZoneText = function() return "Tanaris" end
+    assert(B.Here() == "Tanaris", tostring(B.Here()))
+    C_Map.GetBestMapForUnit, GetRealZoneText = realMap, realZone
+
+    for _, k in ipairs(added) do ns.db.cache[k] = nil end
+end)
+check("portals from where you are", ok, err)
 
 -------------------------------------------------------------------------------
 -- Main window
@@ -384,6 +445,27 @@ ok, err = pcall(function()
     assert(fs({ kind = "summon", from = { "UC" }, dests = { "BRD" } }) == "-")
 end)
 check("portal From column", ok, err)
+
+ok, err = pcall(function()
+    ns.UI:Refresh()
+    local frame = ns.UI:Frame()
+    if not frame:IsShown() then ns.UI:Toggle() end
+    -- Find a listing row on screen.
+    local row
+    for _, f in ipairs(allFrames) do
+        local node = rawget(f, "node")
+        if not row and f.scripts.OnClick and node and node.kind == "entry" then row = f end
+    end
+    assert(row, "no entry row")
+    local e = rawget(row, "node").entry
+    assert(ns.Cache:Get(e.seller, e.kind), "listing in cache")
+    row.scripts.OnClick(row, "MiddleButton")
+    assert(ns.Cache:Get(e.seller, e.kind) == nil, "middle-click removed it")
+    assert((ns.db.closed[ns.Cache.Key(e.seller, e.kind)] or 0) >= time(), "tombstone set")
+    local texts = ns.db.hidden[ns.Cache.Key(e.seller, e.kind)]
+    assert(texts and texts[ns.Cache.AdText(e.msg)], "ad text hidden")
+end)
+check("middle-click removes a listing", ok, err)
 
 -- Clicking a folder row collapses it; clicking again opens it.
 ok, err = pcall(function()

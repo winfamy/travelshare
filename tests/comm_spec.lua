@@ -442,6 +442,13 @@ do
     say("WTS port to UC 1g", "Saymage", "MAGE")
     local e = ns.Cache:Get("Saymage-Realm", "portal")
     check("say: from = zone heard in", e and e.from == nil and e.fromZone == "Orgrimmar", e and tostring(e.fromZone))
+    trade("WTS port to UC 1g", "Trademage", "MAGE")
+    e = ns.Cache:Get("Trademage-Realm", "portal")
+    check("trade is shared by every capital: no from", e and e.from == nil and e.fromZone == nil, e and tostring(e.fromZone))
+    trade("WTS ports in UC to TB 1g", "Inmage", "MAGE")
+    e = ns.Cache:Get("Inmage-Realm", "portal")
+    check("trade: 'in UC' is the from", e and table.concat(e.from or {}, ",") == "UC" and e.fromZone == nil
+        and table.concat(e.dests, ",") == "TB", e and (table.concat(e.from or {}, ",") .. "/" .. tostring(e.fromZone)))
     trade("WTS port to TB from UC 1g", "Trademage", "MAGE")
     e = ns.Cache:Get("Trademage-Realm", "portal")
     check("said from wins", e and table.concat(e.from or {}, ",") == "UC" and e.fromZone == nil and table.concat(e.dests, ",") == "TB",
@@ -469,7 +476,87 @@ do
         local f = {}
         for v in (wireFrom .. "	"):gmatch("([^	]*)	") do f[#f + 1] = v end
         check("msg is still field 13", f[13] == "WTS port to TB from UC 1g", f[13])
+        -- A 1.1.0 guildmate tagging a trade ad with their zone: ignored.
+        local g = {}
+        for v in (wireZone .. "	"):gmatch("([^	]*)	") do g[#g + 1] = v end
+        g[3] = "Oldtrade-Realm"; g[11] = "T"
+        addonFrom("Ann-Realm", table.concat(g, "	"))
+        local o = ns.Cache:Get("Oldtrade-Realm", "portal")
+        check("old trade fromZone ignored", o and o.fromZone == nil, o and tostring(o.fromZone))
+        -- And ones already in the cache are cleaned up on login.
+        b.channel = "T"
+        ns.Cache:RepairNames()
+        check("cached trade fromZone cleared", b.fromZone == nil)
     end
+end
+
+-------------------------------------------------------------------------------
+-- 6c. Removing a listing yourself sticks through guild re-syncs
+-------------------------------------------------------------------------------
+do
+    sentAddon = {}
+    clock = clock + 5
+    trade("WTS summons to BRD 3g", "Stalelock", "WARLOCK")
+    runTimers()
+    local wire
+    for _, m in ipairs(sentAddon) do if m.msg:find("Stalelock", 1, true) then wire = m.msg end end
+    check("removable listing announced", wire ~= nil)
+    sentAddon = {}
+    check("remove", ns.Cache:Remove("Stalelock-Realm", "summon") and ns.Cache:Get("Stalelock-Realm", "summon") == nil)
+    runTimers()
+    local closes = 0
+    for _, m in ipairs(sentAddon) do if m.msg:sub(1, 2) == "R	" then closes = closes + 1 end end
+    check("removal is not broadcast", closes == 0, #sentAddon)
+    -- A guildmate re-announces / answers a sync with the same sighting, a bit later.
+    clock = clock + 2
+    if wire then addonFrom("Ann-Realm", wire) end
+    check("resync doesn't bring it back", ns.Cache:Get("Stalelock-Realm", "summon") == nil)
+    -- Same sighting with its age rounded a couple of seconds young.
+    if wire then
+        local f = {}
+        for v in (wire .. "	"):gmatch("([^	]*)	") do f[#f + 1] = v end
+        f[7] = tostring(math.max(0, tonumber(f[7]) - 3))
+        addonFrom("Bob-Realm", table.concat(f, "	"))
+    end
+    check("age rounding doesn't bring it back", ns.Cache:Get("Stalelock-Realm", "summon") == nil)
+    -- Seeing the same ad text again in chat, right away, is still the removed one.
+    trade("WTS summons to BRD 3g", "Stalelock", "WARLOCK")
+    check("immediate re-read stays removed", ns.Cache:Get("Stalelock-Realm", "summon") == nil)
+    -- The same ad text posted again later stays hidden, from chat and from guildmates.
+    clock = clock + 30
+    trade("WTS summons to BRD 3g", "Stalelock", "WARLOCK")
+    check("same text posted later stays hidden", ns.Cache:Get("Stalelock-Realm", "summon") == nil)
+    trade("  WTS summons to BRD 3g ", "Stalelock", "WARLOCK")
+    check("surrounding spaces don't matter", ns.Cache:Get("Stalelock-Realm", "summon") == nil)
+    if wire then
+        local f = {}
+        for v in (wire .. "	"):gmatch("([^	]*)	") do f[#f + 1] = v end
+        f[7] = "0"
+        addonFrom("Ann-Realm", table.concat(f, "	"))
+    end
+    check("guildmate's fresh sighting of the same text stays hidden", ns.Cache:Get("Stalelock-Realm", "summon") == nil)
+    -- The same text from someone else isn't hidden.
+    trade("WTS summons to BRD 3g", "Otherlock", "WARLOCK")
+    check("other sellers unaffected", ns.Cache:Get("Otherlock-Realm", "summon") ~= nil)
+    -- A different ad from the same seller shows.
+    trade("WTS summons to BRD 2g", "Stalelock", "WARLOCK")
+    check("different text shows", ns.Cache:Get("Stalelock-Realm", "summon") ~= nil)
+    -- Long ads cut short on the wire still match the hidden text.
+    local long = "WTS summons to BRD " .. string.rep("cheap fast safe ", 12) .. "whisper me"
+    trade(long, "Longlock", "WARLOCK")
+    check("long ad hidden", ns.Cache:Remove("Longlock-Realm", "summon"))
+    clock = clock + 30
+    ns.Cache:Upsert({ seller = "Longlock-Realm", kind = "summon", dests = { "BRD" }, seenAt = clock,
+        msg = long:sub(1, 120), source = "Ann-Realm" }, false, "Ann-Realm")
+    check("truncated relay of hidden ad stays hidden", ns.Cache:Get("Longlock-Realm", "summon") == nil)
+    -- Hidden texts are forgotten a day after they were last seen.
+    clock = clock + 24 * 3600 + 1
+    ns.Cache:Prune()
+    check("hidden ads forgotten after a day", ns.db.hidden["Stalelock-Realm|summon"] == nil
+        and ns.db.hidden["Longlock-Realm|summon"] == nil)
+    trade("WTS summons to BRD 3g", "Stalelock", "WARLOCK")
+    check("shows again once forgotten", ns.Cache:Get("Stalelock-Realm", "summon") ~= nil)
+    check("remove missing listing is a no-op", ns.Cache:Remove("Nobody-Realm", "summon") == false)
 end
 
 -------------------------------------------------------------------------------

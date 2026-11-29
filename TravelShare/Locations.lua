@@ -281,42 +281,51 @@ L.phrases = phrases
 -- citiesOnly: only match capital cities (portal destinations).
 -- Returns ids in the order they appear in the message.
 function L.Match(norm, normCase, citiesOnly)
-    local hits, seen = {}, {}
+    -- Every mention counts, not just the first: in "UC to Org, Org to UC" the second UC is a
+    -- destination even though the first one is where the mage starts.
+    local hits = {}
     local n, nc = norm, normCase
     for _, ph in ipairs(phrases) do
         local loc = ph.loc
         if not citiesOnly or loc.group == "city" then
-            local hay = ph.exact and nc or n
-            local s, e = hay:find(" " .. ph.text .. " ", 1, true)
-            if s then
-                if not seen[loc.id] then
-                    seen[loc.id] = true
-                    hits[#hits + 1] = { id = loc.id, pos = s, e = e }
-                end
+            local needle = " " .. ph.text .. " "
+            local from = 1
+            while true do
+                local hay = ph.exact and nc or n
+                local s, e = hay:find(needle, from, true)
+                if not s then break end
+                hits[#hits + 1] = { id = loc.id, pos = s, e = e }
                 local blank = string.rep(" ", e - s - 1)
                 n = n:sub(1, s) .. blank .. n:sub(e)
                 nc = nc:sub(1, s) .. blank .. nc:sub(e)
+                from = e
             end
         end
     end
     table.sort(hits, function(a, b) return a.pos < b.pos end)
 
-    -- Mark origins: "port to Org from UC", "from UC to Org", "UC to Org", "UC > Org".
+    -- Mark origins: "port to Org from UC", "from UC to Org", "UC to Org", "UC > Org",
+    -- "ports in Org", "at UC" (where the mage is standing).
     local function gap(a, b) return norm:sub(a.e, b.pos) end
     local function isList(g) return g == " " or g == " or " or g == " and " or g == " n " or g == " & " end
     local function isTo(g) return g == " to " or g == " 2 " or g == " into " end
     for i, h in ipairs(hits) do
         local before = norm:sub(1, h.pos)
         if before:find(" from $") or before:find(" frm $") or before:find(" leaving $")
-            or before:find(" out of $") then
+            or before:find(" out of $") or before:find(" in $") or before:find(" at $") then
             h.origin = true
         elseif i > 1 and hits[i - 1].origin and isList(gap(hits[i - 1], h)) then
             h.origin = true -- "from UC or TB"
         end
     end
+    -- A place written as "to X" is always a destination ("port to Org, UC to TB").
+    for _, h in ipairs(hits) do
+        local before = norm:sub(1, h.pos)
+        if before:find(" to $") or before:find(" 2 $") or before:find(" into $") then h.dest = true end
+    end
     for i = #hits - 1, 1, -1 do
         local h, nxt = hits[i], hits[i + 1]
-        if not h.origin then
+        if not h.origin and not h.dest then
             local g = gap(h, nxt)
             if (isTo(g) and not nxt.origin) or (isList(g) and nxt.origin and nxt.viaTo) then
                 h.origin, h.viaTo = true, true -- "UC to Org", "UC or TB to Org"
@@ -324,9 +333,14 @@ function L.Match(norm, normCase, citiesOnly)
         end
     end
 
-    local ids, origins = {}, {}
+    -- A place can be both: "UC to Org and Org to UC" ports to (and from) both.
+    local ids, origins, seenId, seenOrigin = {}, {}, {}, {}
     for _, h in ipairs(hits) do
-        if h.origin then origins[#origins + 1] = h.id else ids[#ids + 1] = h.id end
+        if h.origin then
+            if not seenOrigin[h.id] then seenOrigin[h.id] = true; origins[#origins + 1] = h.id end
+        elseif not seenId[h.id] then
+            seenId[h.id] = true; ids[#ids + 1] = h.id
+        end
     end
     return ids, origins
 end
