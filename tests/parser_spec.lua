@@ -74,6 +74,7 @@ local origins = {
     { "WTS ports to TB @ UC 1g", "TB" },
     { "WTS ports at Org bank to UC", "UC" },
     { "WTS port into Org", "ORG" },
+    { "selling port to org from uc", "ORG" },
 }
 for _, t in ipairs(origins) do
     local r = P.Parse(t[1], "MAGE", true)
@@ -102,6 +103,7 @@ end
 -- Destinations: towns, zones, dungeons, raids (summons from warlocks) -----
 local places = {
     { "WTS Kargath Summons 1g PST", "KARGATH", 10000 },
+    { "WTS summons to karg 1g", "KARGATH", 10000 },
     { "Summons to Booty Bay 50s", "BOOTYBAY", 5000 },
     { "summons to BRD, LBRS and UBRS 2g", "BRD,LBRS,UBRS", 20000 },
     { "WTS summons Blackrock Depths 2g", "BRD", 20000 },          -- not also "Blackrock Mountain"

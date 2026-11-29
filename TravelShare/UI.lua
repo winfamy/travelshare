@@ -56,9 +56,44 @@ local function classColor(class)
     return C.text[1], C.text[2], C.text[3]
 end
 
-local function coins(copper)
-    if GetCoinTextureString then return GetCoinTextureString(copper) end
-    return ns.Parser.FormatCopper(copper)
+-- Price formats for the window (picked in Settings > Display).
+local PRICE_FORMATS = {
+    { key = "compact", label = "1g10s" },
+    { key = "spaced",  label = "1g 10s" },
+    { key = "icons",   label = "Coin icons" },
+}
+UI.PRICE_FORMATS = PRICE_FORMATS
+
+-- Coin icons are built here rather than with GetCoinTextureString, which the WoW Forever client
+-- doesn't provide in a usable form.
+local COIN_ICONS = {
+    { size = 10000, tex = "Interface\\MoneyFrame\\UI-GoldIcon" },
+    { size = 100,   tex = "Interface\\MoneyFrame\\UI-SilverIcon" },
+    { size = 1,     tex = "Interface\\MoneyFrame\\UI-CopperIcon" },
+}
+local function coinIcons(copper)
+    local parts, rest = {}, copper
+    for _, c in ipairs(COIN_ICONS) do
+        local n = math.floor(rest / c.size)
+        rest = rest % c.size
+        if n > 0 then parts[#parts + 1] = n .. "|T" .. c.tex .. ":0:0:2:0|t" end
+    end
+    return table.concat(parts, " ")
+end
+
+local function coins(copper, fmt)
+    if copper == 0 then return "free" end
+    fmt = fmt or (ns.db and ns.db.settings.priceFormat) or "icons"
+    if fmt == "icons" then return coinIcons(copper) end
+    local text = ns.Parser.FormatCopper(copper)
+    if fmt == "compact" then text = text:gsub(" ", "") end
+    return text
+end
+
+local function priceFormatLabel(key)
+    if key == "icons" then return "Coin icons  (" .. coinIcons(11000) .. ")" end
+    for _, f in ipairs(PRICE_FORMATS) do if f.key == key then return f.label end end
+    return priceFormatLabel("icons")
 end
 
 local function priceString(e)
@@ -216,7 +251,7 @@ function UI:RowMenu() return menu end
 
 -- Shared with the Sell Summons window and the alert.
 UI.Util = {
-    classColor = classColor, coins = coins, priceString = priceString, sourceString = sourceString, fromString = fromString,
+    classColor = classColor, coins = coins, priceFormatLabel = priceFormatLabel, priceString = priceString, sourceString = sourceString, fromString = fromString,
     whisper = whisper, openMenu = openMenu, closeMenu = closeMenu,
 }
 
@@ -653,6 +688,7 @@ local function build()
 
     collapseBtn = T.Button(frame, "Collapse all", 92, 26, "ghost")
     collapseBtn:SetPoint("TOPRIGHT", frame, "TOPRIGHT", -PAD, -row2)
+
     collapseBtn:SetScript("OnClick", function()
         local c = ns.db.settings.collapsed
         if anyCollapsed() then

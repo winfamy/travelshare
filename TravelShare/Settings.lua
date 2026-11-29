@@ -93,6 +93,52 @@ local function build()
     addCheck(left, "Show minimap button", nil,
         function() return not S().minimap.hide end,
         function(v) S().minimap.hide = not v; ns.UI:UpdateMinimapButton() end)
+    -- Price format dropdown: 1g10s / 1g 10s / coin icons.
+    local priceBox = CreateFrame("Frame", nil, frame)
+    priceBox:SetSize(COL_W, 46)
+    local priceLabel = T.Font(priceBox, 12, C.text)
+    priceLabel:SetPoint("TOPLEFT", priceBox, "TOPLEFT", 0, 0)
+    priceLabel:SetText("Price format")
+    local priceBtn = T.Button(priceBox, "", 190, 24)
+    priceBtn:SetPoint("TOPLEFT", priceBox, "TOPLEFT", 0, -18)
+    priceBtn.label:ClearAllPoints()
+    priceBtn.label:SetPoint("LEFT", priceBtn, "LEFT", 8, 0)
+    priceBtn.label:SetPoint("RIGHT", priceBtn, "RIGHT", -20, 0)
+    priceBtn.label:SetJustifyH("LEFT")
+    local arrow = T.Font(priceBtn, 11, C.muted)
+    arrow:SetPoint("RIGHT", priceBtn, "RIGHT", -8, 0)
+    arrow:SetText("v")
+    priceBtn:SetScript("OnMouseDown", nil) -- keep the label left-aligned (no press nudge)
+    priceBtn:SetScript("OnMouseUp", nil)
+    local util = ns.UI.Util
+    local priceItems = {}
+    for _, f in ipairs(ns.UI.PRICE_FORMATS) do
+        priceItems[#priceItems + 1] = {
+            key = f.key, label = "",
+            run = function()
+                S().priceFormat = f.key
+                priceBox:Refresh()
+                ns.UI:Refresh()
+            end,
+        }
+    end
+    priceBtn:SetScript("OnClick", function()
+        T.Sound("U_CHAT_SCROLL_BUTTON")
+        local cur = S().priceFormat
+        for _, item in ipairs(priceItems) do
+            local text = util.priceFormatLabel(item.key)
+            item.label = item.key == cur and (T.Hex(C.accent) .. "> |r" .. text) or ("   " .. text)
+        end
+        util.openMenu({}, priceItems, "Price format")
+    end)
+    T.Tooltip(priceBtn, "Price format", "How prices are shown in the TravelShare window: 1g10s, 1g 10s, or gold and silver coin icons.")
+    function priceBox:Refresh() priceBtn:SetLabel(util.priceFormatLabel(S().priceFormat)) end
+    priceBox:Refresh()
+    priceBox.button = priceBtn
+    Settings_.priceFormat = priceBox
+    widgets[#widgets + 1] = priceBox
+    left:Add(priceBox, 8)
+
     local ttl = T.Slider(frame, "Keep listings for", 5, 60, 1,
         function() return math.floor(S().ttl / 60) end,
         function(v) S().ttl = v * 60; ns.Cache:Prune(); ns.Fire("CACHE_CHANGED") end,

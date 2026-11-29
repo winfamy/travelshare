@@ -4,6 +4,16 @@ A **WoW Forever** add-on (it also loads on Classic Era) that remembers who's sel
 
 **Download:** grab `TravelShare-<version>.zip` from the [latest release](https://github.com/winfamy/travelshare/releases/latest). See [Install](#install).
 
+## How do I use this?
+
+1. **Install it.** Unzip the release into `Interface/AddOns` (see [Install](#install)) and log in.
+2. **Open the window.** Click the **minimap button** (the portal icon at the edge of your minimap), or type **`/ts`** (or `/travelshare`). Do the same again to close it. Right-click the minimap button, or type `/ts config`, for Settings.
+3. **Let it listen.** TravelShare fills the list by itself from chat. Summon offers are picked up anywhere, and portal offers while you're in a capital. Guildmates running TravelShare share theirs with you automatically, and **Sync** pulls their lists right away.
+4. **Find a ride.** Open the folder for where you want to go (or type it in the search box, e.g. `brd` or `kargath`) and pick a seller. Prices are listed cheapest first.
+5. **Contact the seller.** **Left-click** a listing to whisper them. **Right-click** for more, such as **Invite to group**. **Middle-click** hides an ad you're not interested in.
+
+That's it. Everything below explains the details.
+
 ## What it does
 
 - **Records offers from chat.** It reads Trade, `/say`, `/yell` and every other public channel (General, LookingForGroup, Services, custom channels) for things like *"Summons to BRD 5g, inv me"* or *"WTS ports to SW/IF/Darn 2g"*.
@@ -59,6 +69,7 @@ Ways to find a summon quickly:
 Guildmates' classes come from the guild roster and from chat. A name whose class isn't known yet shows in white.
 
 - Inside each folder, listings are sorted by **price** by default, cheapest first, with "tips" and unknown prices last. Click any column header to sort by it; click again to reverse.
+- **Settings › Display › Price format** picks how prices are shown: `1g10s`, `1g 10s`, or gold and silver coin icons (the default).
 - Hover a row to see the seller's full message, the city and channel it came from, and when it expires.
 - **Left-click** a row to open a whisper to the seller.
 - **Middle-click** a row to hide that ad. From then on, the same seller posting the exact same text is ignored, whether you see it in chat or a guildmate syncs it. A different ad from them still shows. Only your list changes; guildmates keep theirs. A hidden ad is forgotten a day after it was last posted, and `/ts clear` forgets them all.
@@ -170,8 +181,8 @@ GitHub Actions runs these specs on every push to `main` and on every pull reques
 1. Bump `## Version:` in `TravelShare/TravelShare.toc` (and `## Interface:` after a client patch), then commit.
 2. Tag that commit with the same version and push the tag:
    ```
-   git tag v1.0.1
-   git push origin main v1.0.1
+   git tag v1.0.2
+   git push origin main v1.0.2
    ```
 3. `.github/workflows/release.yml` then:
    - runs the specs;

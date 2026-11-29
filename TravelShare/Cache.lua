@@ -24,11 +24,24 @@ end
 
 function Cache:TTL() return ns.db.settings.ttl end
 
+-- Read a portal ad's destinations and start again with this version's parser. Guildmates on
+-- older versions (and listings saved by one) can list the start as a destination:
+-- "port to Org from UC" -> Orgrimmar, Undercity.
+function Cache.Reparse(e)
+    if e.kind ~= "portal" or type(e.msg) ~= "string" or e.msg == "" or not ns.Parser then return end
+    local r = ns.Parser.Parse(e.msg, "MAGE", false)
+    if not r or r.closed or r.kind ~= "portal" then return end
+    if #r.dests == 0 and not r.from then return end
+    e.dests = r.dests
+    if r.from then e.from, e.fromZone = r.from, nil end
+end
+
 -- Older versions on WoW Forever saved first names only ("Panduh", or yours as "Fs"). Complete
 -- them from the guildmate who relayed the listing, or from your own full name.
 function Cache:RepairNames()
     local me, short = ns.Me(), UnitName and UnitName("player")
     for _, e in pairs(ns.db.cache) do
+        Cache.Reparse(e)
         -- 1.1.0 took trade chat as local; it's shared by every capital, so the zone is a guess.
         if e.channel == "T" then e.fromZone = nil end
         if e.source then
@@ -51,6 +64,7 @@ function Cache:Upsert(entry, isLocal, relayedBy)
     local now = time()
     if not self:IsFresh(entry, now) then return false end
     if entry.seenAt > now + 60 then entry.seenAt = now end -- clamp nonsense from clock skew
+    if not isLocal then Cache.Reparse(entry) end
 
     local k = key(entry.seller, entry.kind)
     if self:IsHidden(entry, k, isLocal) then return false end

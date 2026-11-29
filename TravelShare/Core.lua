@@ -14,6 +14,7 @@ local DEFAULTS = {
     channels = { trade = true, say = true, yell = true, summon = true, other = true },
     minimap = { angle = 200, hide = false },
     sortKey = "price",
+    priceFormat = "icons",     -- main window prices: "compact" (1g10s) | "spaced" (1g 10s) | "icons"
     sortAsc = true,
     filter = "all",
     region = "all",            -- main window region chip
@@ -590,8 +591,9 @@ SlashCmdList.TRAVELSHARE = function(msg)
         elseif r.closed then
             ns.Print("Closing message (" .. tostring(r.kind) .. ").")
         else
-            ns.Print(("kind=%s dests=%s price=%s"):format(r.kind, ns.Parser.DestNames(r.kind, r.dests, true),
-                r.priceText or "unknown"))
+            ns.Print(("kind=%s from=%s to=%s price=%s"):format(r.kind,
+                r.from and ns.Parser.DestNames(r.kind, r.from, true) or "-",
+                ns.Parser.DestNames(r.kind, r.dests, true), r.priceText or "unknown"))
         end
     elseif cmd == "clear" then
         wipe(ns.db.cache); wipe(ns.db.closed); wipe(ns.db.hidden)

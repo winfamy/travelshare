@@ -137,7 +137,7 @@ add("ek", "ek", "Riverglades",         "RIVERGLADES","Riverglades",       { "riv
 
 add("ek", "ek", "Arathi Highlands",    "REFUGE",     "Refuge Pointe",     { "refuge pointe", "refuge point", "refuge" })
 add("ek", "ek", "Arathi Highlands",    "HAMMERFALL", "Hammerfall",        { "hammerfall", "hammer fall" })
-add("ek", "ek", "Badlands",            "KARGATH",    "Kargath",           { "kargath", "kargarth", "kargath outpost", "kargath's" })
+add("ek", "ek", "Badlands",            "KARGATH",    "Kargath",           { "kargath", "karg", "kargarth", "kargath outpost", "kargath's" })
 add("ek", "ek", "Blasted Lands",       "NETHERGARDE","Nethergarde Keep",  { "nethergarde", "nethergarde keep", "nether garde" })
 add("ek", "ek", "Blasted Lands",       "DARKPORTAL", "Dark Portal",       { "dark portal", "the dark portal" })
 add("ek", "ek", "Burning Steppes",     "MORGANS",    "Morgan's Vigil",    { "morgan's vigil", "morgans vigil", "morgan's" })

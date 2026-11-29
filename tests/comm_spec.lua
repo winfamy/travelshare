@@ -476,6 +476,18 @@ do
         local f = {}
         for v in (wireFrom .. "	"):gmatch("([^	]*)	") do f[#f + 1] = v end
         check("msg is still field 13", f[13] == "WTS port to TB from UC 1g", f[13])
+        -- An older guildmate's parse listed the start as a destination: read the ad again.
+        local o = {}
+        for v in (wireFrom .. "	"):gmatch("([^	]*)	") do o[#o + 1] = v end
+        o[3] = "Oldparse-Realm"; o[6] = "ORG,UC"; o[13] = "selling port to org from uc"; o[14] = ""; o[15] = ""
+        clock = clock + 1
+        addonFrom("Ann-Realm", table.concat(o, "	", 1, 13))
+        local op = ns.Cache:Get("Oldparse-Realm", "portal")
+        check("old parse re-read on receive", op and table.concat(op.dests, ",") == "ORG"
+            and table.concat(op.from or {}, ",") == "UC", op and (table.concat(op.dests, ",") .. "/" .. table.concat(op.from or {}, ",")))
+        op.dests, op.from = { "ORG", "UC" }, nil
+        ns.Cache:RepairNames()
+        check("saved listing re-read on login", table.concat(op.dests, ",") == "ORG" and table.concat(op.from or {}, ",") == "UC")
         -- A 1.1.0 guildmate tagging a trade ad with their zone: ignored.
         local g = {}
         for v in (wireZone .. "	"):gmatch("([^	]*)	") do g[#g + 1] = v end
