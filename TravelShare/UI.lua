@@ -313,8 +313,12 @@ local function entryTooltip(self, e)
     local where = e.city and (" in " .. e.city .. " (" .. chan .. ")") or (" in " .. chan)
     GameTooltip:AddDoubleLine("Seen", ns.FormatAge(time() - e.seenAt) .. " ago" .. where, m[1], m[2], m[3], 1, 1, 1)
     GameTooltip:AddDoubleLine("Shared", sourceString(e), m[1], m[2], m[3], 1, 1, 1)
-    local left = ns.db.settings.ttl - (time() - e.seenAt)
-    GameTooltip:AddDoubleLine("Expires in", ns.FormatAge(left), m[1], m[2], m[3], 1, 1, 1)
+    if ns.Cache:Forever() then
+        GameTooltip:AddDoubleLine("Expires", "when the seller says they're done", m[1], m[2], m[3], 1, 1, 1)
+    else
+        local left = ns.db.settings.ttl - (time() - e.seenAt)
+        GameTooltip:AddDoubleLine("Expires in", ns.FormatAge(left), m[1], m[2], m[3], 1, 1, 1)
+    end
     GameTooltip:AddLine(" ")
     GameTooltip:AddLine("Left-click: whisper   Right-click: menu", C.accent[1], C.accent[2], C.accent[3])
     GameTooltip:AddLine("Middle-click: hide this ad", C.muted[1], C.muted[2], C.muted[3])
@@ -489,7 +493,7 @@ local function fillEntry(row, node, now, stripe)
     row.cells[5]:SetText(priceString(e))
     local age = now - e.seenAt
     row.cells[6]:SetText(ns.FormatAge(age))
-    local fade = math.min(1, age / ns.db.settings.ttl)
+    local fade = math.min(1, age / (ns.Cache:Forever() and 3600 or ns.db.settings.ttl))
     row.cells[6]:SetTextColor(
         C.text[1] + (C.dim[1] - C.text[1]) * fade,
         C.text[2] + (C.dim[2] - C.text[2]) * fade,
@@ -575,8 +579,9 @@ function UI:Refresh()
     local total, mine = ns.Cache:Count()
     local showing = (matched ~= total) and (T.Hex(C.text) .. "showing " .. matched .. "|r   ") or ""
     local sync = ns.Comm.lastSyncAt and ("synced " .. ns.FormatAge(now - ns.Comm.lastSyncAt) .. " ago") or "not synced yet"
-    footerText:SetText(("%s%d listing%s   %s%d from your cache|r   %sexpire after %dm   %s|r"):format(
-        showing, total, total == 1 and "" or "s", T.Hex(C.accent), mine, T.Hex(C.muted), math.floor(s.ttl / 60), sync))
+    local keep = ns.Cache:Forever() and "kept until closed" or ("expire after " .. ns.FormatTTL(s.ttl))
+    footerText:SetText(("%s%d listing%s   %s%d from your cache|r   %s%s   %s|r"):format(
+        showing, total, total == 1 and "" or "s", T.Hex(C.accent), mine, T.Hex(C.muted), keep, sync))
 end
 
 local function scrollBy(delta)

@@ -99,6 +99,14 @@ function JoinPermanentChannel(name)
         notice("YOU_JOINED", name)
     end
 end
+function GetChannelList()
+    local out = {}
+    for name, id in pairs(joinedChannels) do out[#out + 1] = { id, name } end
+    table.sort(out, function(a, b) return a[1] < b[1] end)
+    local flat = {}
+    for _, c in ipairs(out) do flat[#flat + 1] = c[1]; flat[#flat + 1] = c[2]; flat[#flat + 1] = false end
+    return unpack(flat)
+end
 function LeaveChannelByName(name)
     if joinedChannels[name] then joinedChannels[name] = nil; notice("YOU_LEFT", name) end
 end
@@ -115,9 +123,10 @@ for _, file in ipairs({ "Locations.lua", "Parser.lua", "Core.lua", "Cache.lua", 
 end
 ns.UI = { Toggle = function() end, UpdateMinimapButton = function() end }
 
-TravelShareDB = { settings = { requireClass = true, ttl = 900 } } -- saved by 0.3.0
+TravelShareDB = { settings = { requireClass = true, ttl = 900 } } -- saved by 0.3.0 (old 15-minute default)
 fire("ADDON_LOADED", "TravelShare")
 check("class check migrated off", TravelShareDB.settings.requireClass == false and TravelShareDB.migrations.classCheckOff)
+check("old 15-minute default moved to 60", TravelShareDB.settings.ttl == 3600, TravelShareDB.settings.ttl)
 TravelShareDB.settings.requireClass = true -- the rest of this spec runs with the check on
 fire("PLAYER_LOGIN")
 runTimers()
@@ -413,6 +422,58 @@ do
     check("retried on click", GetChannelName("summons") > 0 and GetChannelName("summon") > 0)
     CH:SetAutoJoin(false)
     runTimers()
+
+    -- Login: wait for the game's own channels, so General, Trade, ... keep their usual numbers.
+    joinedChannels, nextChannelId = {}, 1
+    ns.db.settings.autoJoin, ns.db.settings.leftManually, ns.db.settings.joinedByUs = true, {}, {}
+    local joinedAt = {}
+    local realJoin2 = JoinPermanentChannel
+    JoinPermanentChannel = function(name, ...)
+        joinedAt[name] = clock
+        return realJoin2(name, ...)
+    end
+    local function later(n, fn)
+        if n <= 0 then return fn() end
+        C_Timer.After(1, function() later(n - 1, fn) end)
+    end
+    local start = clock
+    CH:WaitThenJoin()
+    later(2, function() realJoin2("general") end)
+    later(4, function() realJoin2("trade") end)
+    later(7, function() realJoin2("lookingforgroup") end)
+    runTimers()
+    check("login join waits for the game's channels",
+        joinedAt.summons and joinedAt.summons - start >= 7 + 3, joinedAt.summons and (joinedAt.summons - start))
+    check("game's channels keep their numbers", GetChannelName("general") == 1 and GetChannelName("trade") == 2
+        and GetChannelName("lookingforgroup") == 3, GetChannelName("general"))
+    check("summon channels after them", GetChannelName("summons") > 3 and GetChannelName("summon") > 3)
+
+    -- A summon channel we joined that the game restored ahead of General moves behind it.
+    joinedChannels, nextChannelId = {}, 1
+    realJoin2("summons")                 -- restored first (number 1)
+    realJoin2("general"); realJoin2("trade")
+    realJoin2("summon")
+    ns.db.settings.joinedByUs = { summons = true, summon = true }
+    local out = CH:OutOfOrder()
+    check("out of order detected", #out == 1 and out[1] == "summons", table.concat(out, ","))
+    CH:WaitThenJoin()
+    runTimers()
+    -- Leaving is protected on WoW Forever outside a click: nothing moves until you click.
+    check("not moved at login", GetChannelName("summons") == 1, GetChannelName("summons"))
+    CH:OnUserClick()
+    runTimers()
+    check("moved behind the game's channels on the next click", GetChannelName("summons") > GetChannelName("trade"),
+        GetChannelName("summons"))
+    check("move isn't a manual leave", not ns.db.settings.leftManually.summons)
+    -- A channel the player joined themselves is never moved.
+    joinedChannels, nextChannelId = {}, 1
+    realJoin2("summons"); realJoin2("general")
+    ns.db.settings.joinedByUs = {}
+    check("player's own channel left alone", #CH:OutOfOrder() == 0)
+    JoinPermanentChannel = realJoin2
+    CH:SetAutoJoin(false)
+    runTimers()
+    joinedChannels, nextChannelId = {}, 5
 end
 
 -------------------------------------------------------------------------------

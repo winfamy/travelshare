@@ -506,7 +506,30 @@ ok, err = pcall(function()
     end
 end)
 check("toggle every setting", ok, err)
-check("ttl slider applied", ns.db.settings.ttl == 30 * 60, ns.db.settings.ttl)
+check("ttl slider applied (past the end = 24 hours)", ns.db.settings.ttl == 24 * 3600, ns.db.settings.ttl)
+ok, err = pcall(function()
+    assert(ns.Settings.TTL_STEPS[1] == 0 and ns.Settings.TTL_STEPS[#ns.Settings.TTL_STEPS] == 1440, "range")
+    assert(ns.FormatTTL(0) == "forever" and ns.FormatTTL(3600) == "1h" and ns.FormatTTL(5400) == "1h 30m"
+        and ns.FormatTTL(45 * 60) == "45 min", ns.FormatTTL(5400))
+    -- 0 keeps listings forever: an old listing stays fresh and isn't pruned.
+    local old = { seller = "Ancient-Realm", kind = "summon", dests = {}, seenAt = time() - 3 * 86400, msg = "x" }
+    ns.db.settings.ttl = 0
+    ns.db.cache["Ancient-Realm|summon"] = old
+    assert(ns.Cache:IsFresh(old), "forever is fresh")
+    ns.Cache:Prune()
+    assert(ns.db.cache["Ancient-Realm|summon"] == old, "not pruned")
+    ns.UI:Refresh()
+    SlashCmdList.TRAVELSHARE("ttl 1440")
+    assert(ns.db.settings.ttl == 86400, "/ts ttl 1440")
+    ns.Cache:Prune()
+    assert(ns.db.cache["Ancient-Realm|summon"] == nil, "pruned at 24h")
+    SlashCmdList.TRAVELSHARE("ttl 0")
+    assert(ns.db.settings.ttl == 0, "/ts ttl 0")
+    SlashCmdList.TRAVELSHARE("ttl 1441")
+    assert(ns.db.settings.ttl == 0, "out of range rejected")
+    ns.db.settings.ttl = 3600
+end)
+check("keep time: forever to 24 hours", ok, err)
 
 -- Price format (Settings > Display): 1g10s / 1g 10s / coin icons.
 ok, err = pcall(function()
@@ -811,6 +834,108 @@ do
     alerts.allZones = false
     GetRealZoneText = realZone
 end
+
+-------------------------------------------------------------------------------
+-- Trade channel coverage (/ts coverage)
+-------------------------------------------------------------------------------
+ok, err = pcall(function()
+    local Cv = ns.Coverage
+    local realList, realNum, realInfo = GetChannelList, GetNumGuildMembers, GetGuildRosterInfo
+    GetChannelList = function()
+        return 1, "General", false, 2, "Trade - English 42", false, 3, "LocalDefense", false, 4, "summons", false
+    end
+    local mine = Cv.MyTradeChannels()
+    assert(#mine == 1 and mine[1] == "Trade - English 42", table.concat(mine, ","))
+    assert(not Cv.IsTradeName("TradeSkills") and not Cv.IsTradeName("General"), "not trade")
+    -- A channel that delivered Trade messages counts, whatever it's called.
+    fire("CHAT_MSG_CHANNEL", "hello", "Someone-Realm", "", "5. English 46", "", "", 2, 5, "English 46", 0, 1, "")
+    assert(Cv.IsTradeName("English 46"), "seen as trade")
+    local hello = Cv.BuildHello()
+    assert(hello == "H\t1\t" .. ns.VERSION .. "\tTrade - English 42", hello)
+
+    -- Guildmates: Ann (new version, two channels), Bob (older version: only sync traffic),
+    -- Cal (online, no add-on), Dan (offline, had it), Me.
+    local roster = {
+        { "Ann-Realm", 60, "Orgrimmar", true, "MAGE" },
+        { "Bob-Realm", 58, "Undercity", true, "WARLOCK" },
+        { "Cal-Realm", 40, "Barrens", true, "WARRIOR" },
+        { "Dan-Realm", 60, "", false, "PRIEST" },
+        { "Me-Realm", 60, "Orgrimmar", true, "MAGE" },
+    }
+    GetNumGuildMembers = function() return #roster end
+    GetGuildRosterInfo = function(i)
+        local r = roster[i]
+        return r[1], "", 0, r[2], "", r[3], "", "", r[4], 0, r[5]
+    end
+    ns.db.peers = {}
+    fire("CHAT_MSG_ADDON", "TravelShare", "H\t1\t1.0.2\tTrade - English 42,Trade - English 46", "GUILD", "Ann-Realm")
+    fire("CHAT_MSG_ADDON", "TravelShare", "H\t1\t1.0.2\tTrade - English 7", "GUILD", "Cal-Realm")
+    fire("CHAT_MSG_ADDON", "TravelShare", "Q\t1", "GUILD", "Bob-Realm")
+    ns.db.peers["dan realm"] = { name = "Dan-Realm", version = "1.0.1", at = time() - 3 * 86400 }
+    -- A guildmate's ping is answered (and doesn't error).
+    fire("CHAT_MSG_ADDON", "TravelShare", "P\t1", "GUILD", "Ann-Realm")
+
+    local bd = Cv.Breakdown()
+    local by = {}
+    for _, c in ipairs(bd.channels) do by[c.name] = table.concat(c.users, ",") end
+    assert(by["Trade - English 42"] == "Ann-Realm," .. ns.Me(), tostring(by["Trade - English 42"]))
+    assert(by["Trade - English 46"] == "Ann-Realm", tostring(by["Trade - English 46"]))
+    assert(#bd.unknown == 1 and bd.unknown[1] == "Bob-Realm", table.concat(bd.unknown, ","))
+    local st = {}
+    for _, m in ipairs(bd.members) do st[ns.ShortName(m.name)] = tostring(m.addon) end
+    -- Layers: parsed from the channel name and sorted by number (7 before 42).
+    local n, lang = Cv.ParseLayer("Trade - English 42")
+    assert(n == 42 and lang == "English", tostring(n) .. "/" .. tostring(lang))
+    assert(Cv.ParseLayer("Trade - City") == nil, "no layer")
+    assert(bd.channels[1].layer == 7 and bd.channels[2].layer == 42 and bd.channels[3].layer == 46,
+        bd.channels[1].name .. "," .. bd.channels[2].name)
+    ns.db.peers["cal realm"] = nil
+    bd = Cv.Breakdown()
+    st = {}
+    for _, m in ipairs(bd.members) do st[ns.ShortName(m.name)] = tostring(m.addon) end
+    assert(st.Ann == "yes" and st.Bob == "old" and st.Cal == "nil" and st.Dan == "had" and st.Me == "you",
+        ("%s %s %s %s %s"):format(st.Ann, st.Bob, st.Cal, st.Dan, st.Me))
+    assert(bd.counts.online == 4 and bd.counts.addonOnline == 3 and bd.counts.total == 5,
+        bd.counts.online .. "/" .. bd.counts.addonOnline)
+    assert(ns.ShortName(bd.members[#bd.members].name) == "Dan", "offline last")
+    assert(ns.ShortName(bd.members[#bd.members - 1].name) == "Cal", "online without add-on after users")
+    -- Offline guildmates don't count as coverage.
+    roster[1][4] = false
+    bd = Cv.Breakdown()
+    for _, c in ipairs(bd.channels) do assert(c.name ~= "Trade - English 46", "offline Ann still covering 46") end
+    roster[1][4] = true
+
+    -- Window via /ts coverage.
+    SlashCmdList.TRAVELSHARE("coverage")
+    local fr = Cv:Frame()
+    assert(fr and fr:IsShown(), "window open")
+    local text = {}
+    for _, l in ipairs(Cv.Lines(Cv.Breakdown())) do text[#text + 1] = (l.a or "") .. "|" .. (l.b or "") .. "|" .. (l.c or "") end
+    text = table.concat(text, "\n")
+    assert(text:find("Layer 46", 1, true) and text:find("2 covered: 42, 46", 1, true) and text:find("GUILD ROSTER", 1, true)
+        and text:find("older version", 1, true) and text:find("v1.0.2", 1, true), text)
+    fr.refresh.scripts.OnClick(fr.refresh)
+    SlashCmdList.TRAVELSHARE("coverage")
+    assert(not fr:IsShown(), "toggles closed")
+
+    -- The channel list can give only the base name ("Trade"); the full name comes from chat.
+    GetChannelList = function() return 1, "General", false, 3, "Trade", false end
+    local realGCN = GetChannelName
+    GetChannelName = function(id) if id == 3 then return 3, "Trade" end return 0 end
+    fire("CHAT_MSG_CHANNEL", "WTS stuff", "Someone-Realm", "", "3. Trade - English 17", "", "", 2, 3, "Trade", 0, 1, "")
+    mine = Cv.MyTradeChannels()
+    assert(#mine == 1 and mine[1] == "Trade - English 17", table.concat(mine, ","))
+    -- Changing layer renames the channel.
+    fire("CHAT_MSG_CHANNEL_NOTICE", "YOU_CHANGED", "", "", "3. Trade - English 23", "", "", 2, 3, "Trade")
+    mine = Cv.MyTradeChannels()
+    assert(mine[1] == "Trade - English 23", tostring(mine[1]))
+    assert(Cv.BuildHello():find("Trade - English 23", 1, true), Cv.BuildHello())
+    GetChannelName = realGCN
+
+    GetChannelList, GetNumGuildMembers, GetGuildRosterInfo = realList, realNum, realInfo
+    ns.db.peers = {}
+end)
+check("trade coverage", ok, err)
 
 print(("%d passed, %d failed"):format(pass, fail))
 if fail > 0 then os.exit(1) end

@@ -5,7 +5,7 @@ local ADDON, ns = ...
 ns.VERSION = (C_AddOns and C_AddOns.GetAddOnMetadata or GetAddOnMetadata)(ADDON, "Version") or "dev"
 
 local DEFAULTS = {
-    ttl = 15 * 60,          -- seconds a listing stays valid after it was last seen
+    ttl = 60 * 60,          -- seconds a listing stays valid after it was last seen; 0 = keep forever
     share = true,           -- broadcast own observations and answer sync requests over guild addon comm
     requireClass = false,   -- portals must come from mages, summons from warlocks
     recordAnywhere = false, -- record outside capital cities too (debug / testing)
@@ -194,6 +194,17 @@ function ns.SetAlertsEnabled(v)
     if me and me ~= key then byChar[me] = nil end
     if v and ns.Alert then ns.Alert:Unmute() end
     ns.Fire("ALERTS_CHANGED")
+end
+
+-- Listing lifetime for display: "forever", "45 min", "2h", "1h 30m".
+ns.MAX_TTL = 24 * 60 * 60
+function ns.FormatTTL(seconds)
+    if not seconds or seconds <= 0 then return "forever" end
+    local m = math.floor(seconds / 60 + 0.5)
+    if m < 60 then return m .. " min" end
+    local h, rest = math.floor(m / 60), m % 60
+    if rest == 0 then return h .. "h" end
+    return h .. "h " .. rest .. "m"
 end
 
 function ns.FormatAge(seconds)
@@ -440,6 +451,12 @@ frame:SetScript("OnEvent", function(_, event, ...)
             db.migrations.classCheckOff = true
             db.settings.requireClass = nil
         end
+        if not db.migrations.ttl60 then
+            -- 1.0.2: listings are kept 60 minutes by default; saved copies of the old 15-minute
+            -- default move up too.
+            db.migrations.ttl60 = true
+            if db.settings.ttl == 15 * 60 then db.settings.ttl = nil end
+        end
         if not db.migrations.alertsPerChar then
             -- 0.4.1: alerts are switched on/off per character (default: warlocks only).
             db.migrations.alertsPerChar = true
@@ -449,6 +466,7 @@ frame:SetScript("OnEvent", function(_, event, ...)
         db.cache = db.cache or {}
         db.closed = db.closed or {}
         db.hidden = db.hidden or {}
+        db.peers = db.peers or {}
         db.requests = db.requests or {}
         ns.db = db
         ns.Fire("DB_READY")
@@ -473,6 +491,7 @@ frame:SetScript("OnEvent", function(_, event, ...)
             or (channelBaseName and TRADE and channelBaseName:find(TRADE, 1, true) == 1)
         local label = type(channelBaseName) == "string" and channelBaseName or nil
         if isTrade then
+            if label then ns.Fire("TRADE_CHANNEL_SEEN", label) end
             handleChat("trade", text, sender, guid, label)
         elseif label and SUMMON_CHANNELS[label:lower()] then
             handleChat("summon", text, sender, guid, label)
@@ -506,7 +525,7 @@ local HELP = {
     "/ts config - open settings",
     "/ts sync - ask guildmates for their caches",
     "/ts post - post cached summons to guild chat",
-    "/ts ttl <minutes> - how long listings stay valid (now %d)",
+    "/ts ttl <minutes> - how long listings stay valid, 0 = forever, up to 1440 (now %s)",
     "/ts share on|off - share over guild addon channel (%s)",
     "/ts autoreply on|off - answer !summons in guild chat (%s)",
     "/ts notify on|off - chat alert for listings from guildmates (%s)",
@@ -517,6 +536,7 @@ local HELP = {
     "/ts test <message> - show how a message would be parsed",
     "/ts clear - wipe your local cache",
     "/ts sell - open the Sell Summons window (players asking for a summon)",
+    "/ts coverage - which Trade channels guildmates with TravelShare cover, and who has it",
     "/ts alerts on|off|here|test|reset - summon request alerts (%s); here = allow this zone, reset = move the card back",
 }
 
@@ -524,7 +544,7 @@ local function printHelp()
     local s = ns.db.settings
     ns.Print("v" .. ns.VERSION .. " commands:")
     print(HELP[1]); print(HELP[2]); print(HELP[3]); print(HELP[4])
-    print(HELP[5]:format(math.floor(s.ttl / 60)))
+    print(HELP[5]:format(ns.FormatTTL(s.ttl)))
     print(HELP[6]:format(stateText(s.share)))
     print(HELP[7]:format(stateText(s.autoReply)))
     print(HELP[8]:format(stateText(s.notify)))
@@ -532,7 +552,8 @@ local function printHelp()
     print(HELP[10])
     print(HELP[11]:format(stateText(s.recordAnywhere)))
     print(HELP[12]); print(HELP[13]); print(HELP[14]); print(HELP[15])
-    print(HELP[16]:format(stateText(ns.AlertsEnabled())))
+    print(HELP[16])
+    print(HELP[17]:format(stateText(ns.AlertsEnabled())))
 end
 
 SLASH_TRAVELSHARE1 = "/ts"
@@ -555,12 +576,14 @@ SlashCmdList.TRAVELSHARE = function(msg)
         ns.Comm:PostToGuild(rest ~= "" and rest:lower() or nil)
     elseif cmd == "ttl" then
         local m = tonumber(rest)
-        if m and m >= 1 and m <= 120 then
+        if m and m >= 0 and m <= ns.MAX_TTL / 60 then
             s.ttl = math.floor(m * 60)
             ns.Cache:Prune()
-            ns.Print("Listings now expire after " .. m .. " minutes.")
+            ns.Fire("CACHE_CHANGED")
+            if s.ttl == 0 then ns.Print("Listings are now kept until the seller says they're done.")
+            else ns.Print("Listings now expire after " .. ns.FormatTTL(s.ttl) .. ".") end
         else
-            ns.Print("Usage: /ts ttl <1-120>")
+            ns.Print("Usage: /ts ttl <minutes>  (0 = keep forever, up to 1440 = 24 hours)")
         end
     elseif cmd == "share" then
         s.share = onOff(rest, s.share); ns.Print("Guild sharing " .. stateText(s.share))
@@ -601,6 +624,8 @@ SlashCmdList.TRAVELSHARE = function(msg)
         ns.Print("Cache cleared.")
     elseif cmd == "sell" or cmd == "requests" then
         ns.SellUI:Toggle()
+    elseif cmd == "coverage" or cmd == "cov" then
+        ns.Coverage:Toggle()
     elseif cmd == "alerts" or cmd == "alert" then
         local a = rest:lower()
         if a == "test" then

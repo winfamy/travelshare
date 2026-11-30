@@ -4,6 +4,10 @@
 -- (WoW Forever) only allow channel joins from a hardware event, so joins happen from the settings
 -- click; if a login-time attempt didn't take, the next click on any TravelShare control retries.
 -- A manual /leave is respected: auto-join stops for that channel until it's re-enabled.
+--
+-- Channel numbers follow join order. At login TravelShare waits until the game has finished
+-- joining its own channels (General, Trade, LocalDefense, LookingForGroup, ...) so those keep
+-- their usual numbers, and moves a summon channel it joined behind them if it landed in front.
 
 local _, ns = ...
 
@@ -14,7 +18,17 @@ Channels.NAMES = { "summons", "summon" }
 local IS_OURS = { summons = true, summon = true }
 
 local pendingJoin = false
+local pendingReorder = false -- a channel to move behind the game's ones on the next click
 local expectLeave = {} -- channel -> true while we're the ones leaving it
+local otherNotice = false -- a channel that isn't ours was joined/left since the last login check
+
+-- The game's own channels (base names, lowercase).
+local SYSTEM = {
+    general = true, trade = true, localdefense = true, lookingforgroup = true, worlddefense = true,
+    guildrecruitment = true, services = true, newcomerchat = true,
+}
+Channels.SYSTEM = SYSTEM
+local SETTLE, MIN_WAIT, MAX_WAIT = 3, 5, 30 -- seconds (login join timing)
 
 local function lowerName(n) return type(n) == "string" and n:lower() or nil end
 
@@ -29,6 +43,33 @@ function Channels:JoinedList()
     local out = {}
     for _, n in ipairs(self.NAMES) do
         if self:IsJoined(n) then out[#out + 1] = n end
+    end
+    return out
+end
+
+-- { name (lowercase) -> channel number } for joined channels.
+local function channelNumbers()
+    local out = {}
+    if type(GetChannelList) ~= "function" then return out end
+    local list = { GetChannelList() }
+    for i = 1, #list - 1 do
+        local id, name = list[i], list[i + 1]
+        if type(id) == "number" and type(name) == "string" and not ns.IsSecret(id, name) then
+            out[name:lower()] = id
+        end
+    end
+    return out
+end
+
+-- Our channels (only ones TravelShare joined) numbered ahead of one of the game's own channels.
+function Channels:OutOfOrder()
+    local nums, s, out = channelNumbers(), ns.db.settings, {}
+    local lastSystem = 0
+    for name, id in pairs(nums) do
+        if SYSTEM[name] and id > lastSystem then lastSystem = id end
+    end
+    for _, n in ipairs(self.NAMES) do
+        if s.joinedByUs[n] and nums[n] and nums[n] < lastSystem then out[#out + 1] = n end
     end
     return out
 end
@@ -131,6 +172,7 @@ end
 
 -- Called from TravelShare click handlers: finishes a join the client refused outside a click.
 function Channels:OnUserClick()
+    if pendingReorder then self:Reorder() end
     if pendingJoin then self:Join() end
 end
 
@@ -142,7 +184,11 @@ f:SetScript("OnEvent", function(_, _, notice, _, _, channelName, _, _, _, _, cha
     if (not base or base == "") and type(channelName) == "string" then
         base = lowerName(channelName:match("^%d+%.%s*(.+)$") or channelName)
     end
-    if not base or not IS_OURS[base] then return end
+    if not base then return end
+    if not IS_OURS[base] then
+        otherNotice = true -- the game is still joining its channels
+        return
+    end
     local s = ns.db.settings
     if notice == "YOU_LEFT" then
         if expectLeave[base] then
@@ -158,11 +204,53 @@ f:SetScript("OnEvent", function(_, _, notice, _, _, channelName, _, _, _, _, cha
     ns.Fire("CHANNELS_CHANGED")
 end)
 
-ns.On("LOGIN", function()
-    -- Permanent channels normally come back on their own; this covers the first login after
-    -- enabling on another character, and anything the game dropped.
-    C_Timer.After(6, function()
-        if ns.db.settings.autoJoin then Channels:Join() end
-        Channels:ApplyVisibility()
+-- Leave our out-of-order channels and rejoin them so they move behind the game's own. Leaving is
+-- a protected action on WoW Forever, so this only runs from a click (see OnUserClick).
+function Channels:Reorder()
+    pendingReorder = false
+    if not ns.db.settings.autoJoin or type(LeaveChannelByName) ~= "function" then return false end
+    local moved = self:OutOfOrder()
+    if #moved == 0 then return false end
+    for _, n in ipairs(moved) do
+        expectLeave[n] = true
+        pcall(LeaveChannelByName, n)
+    end
+    -- Rejoin once the leave went through; it then gets the next free number.
+    C_Timer.After(1, function()
+        self:Join()
+        self:ApplyVisibility()
     end)
-end)
+    return true
+end
+
+-- After login: once the game's own channels have settled, join any that are missing. A channel
+-- that landed ahead of the game's ones is moved on your next click on a TravelShare control.
+function Channels:AfterLogin()
+    local s = ns.db.settings
+    if s.autoJoin then
+        pendingReorder = #self:OutOfOrder() > 0
+        self:Join()
+    end
+    self:ApplyVisibility()
+end
+
+-- Permanent channels normally come back on their own; this covers the first login after
+-- enabling on another character, and anything the game dropped. Wait for the game's own
+-- channels first: at least MIN_WAIT seconds, and SETTLE seconds with no channel changes.
+function Channels:WaitThenJoin()
+    local waited, quiet = 0, 0 -- seconds since login, seconds without a channel change
+    otherNotice = false
+    local function try()
+        waited = waited + 1
+        if otherNotice then quiet = 0 else quiet = quiet + 1 end
+        otherNotice = false
+        if waited < MAX_WAIT and (waited < MIN_WAIT or quiet < SETTLE) then
+            C_Timer.After(1, try)
+            return
+        end
+        Channels:AfterLogin()
+    end
+    C_Timer.After(1, try)
+end
+
+ns.On("LOGIN", function() Channels:WaitThenJoin() end)

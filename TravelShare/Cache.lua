@@ -22,7 +22,12 @@ local function sameList(a, b)
     return true
 end
 
-function Cache:TTL() return ns.db.settings.ttl end
+-- Listing lifetime in seconds; 0 means listings never expire.
+function Cache:TTL() return ns.db.settings.ttl or 0 end
+function Cache:Forever() return self:TTL() <= 0 end
+-- How long close tombstones are kept: as long as listings live, and a week when they never expire.
+local TOMB_FOREVER = 7 * 24 * 3600
+function Cache:TombKeep() return self:Forever() and TOMB_FOREVER or self:TTL() end
 
 -- Read a portal ad's destinations and start again with this version's parser. Guildmates on
 -- older versions (and listings saved by one) can list the start as a destination:
@@ -53,7 +58,9 @@ function Cache:RepairNames()
 end
 
 function Cache:IsFresh(e, now)
-    return e and ((now or time()) - e.seenAt) <= self:TTL()
+    if not e then return false end
+    if self:Forever() then return true end
+    return ((now or time()) - e.seenAt) <= self:TTL()
 end
 
 -- Insert or refresh a listing.
@@ -183,16 +190,16 @@ function Cache:Remove(seller, kind)
 end
 
 function Cache:Prune()
-    local now, ttl = time(), self:TTL()
+    local now, ttl, forever = time(), self:TTL(), self:Forever()
     local changed = false
     for k, e in pairs(ns.db.cache) do
-        if type(e) ~= "table" or not e.seenAt or now - e.seenAt > ttl then
+        if type(e) ~= "table" or not e.seenAt or (not forever and now - e.seenAt > ttl) then
             ns.db.cache[k] = nil
             changed = true
         end
     end
     for k, t in pairs(ns.db.closed) do
-        if now - t > ttl then ns.db.closed[k] = nil end
+        if now - t > self:TombKeep() then ns.db.closed[k] = nil end
     end
     for k, texts in pairs(ns.db.hidden) do
         for msg, t in pairs(texts) do

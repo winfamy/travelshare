@@ -14,7 +14,7 @@ body:
     attributes:
       label: TravelShare version
       description: Shown at the bottom of the Settings window, or in `/ts help`.
-      placeholder: "1.0.1"
+      placeholder: "1.0.2"
     validations:
       required: true
 

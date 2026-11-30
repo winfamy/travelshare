@@ -28,7 +28,7 @@ That's it. Everything below explains the details.
   - the original message, and where and when it was seen
 - **Monitors summon channels everywhere.** If you've joined the `summon` or `summons` channel (`/join summons`), every offer posted there is recorded wherever you are, portals included. TravelShare can also join both channels for you (see Settings).
 - **Filters out noise.** Buy requests (`WTB`, `LF port`, …) and questions about who sells (*"anyone selling summon to winterspring?"*, *"who's porting?"*, *"any locks online?"*) are ignored as offers; summon questions show up in Sell Summons instead. An ad from someone who isn't a mage (portals) or warlock (summons) only counts if it reads like an offer (`WTS`, `pst`, `inv`, `tips`, ...). You can also require that portal offers come from a mage and summon offers from a warlock (off by default).
-- **Expires listings.** A listing stays for 15 minutes after the seller's last ad (you can change this). It's removed straight away if the seller says they're done (*"done porting for tonight"*).
+- **Expires listings.** A listing stays for 60 minutes after the seller's last ad. You can set anything from 5 minutes to 24 hours, or keep listings forever. It's removed straight away if the seller says they're done (*"done porting for tonight"*).
 - **Shares with your guild.**
   - *Addon users:* new sightings are sent automatically over a hidden guild addon channel. Anyone can click **Sync** to pull guildmates' caches, and a sync also runs automatically at login and when you open the window.
   - *Everyone else:* **Post to Guild** sends a short plain-text list of summon offers (seller, destinations, price), cheapest first, to guild chat. You can also turn on auto-reply, so that when someone types `!summons` or `!travel` in guild chat, one TravelShare user answers. Portals are never posted to guild chat. Guildmates running TravelShare still get them through the hidden add-on channel.
@@ -94,17 +94,28 @@ When someone asks for a summon, a card pops up near the top of the screen. It sh
 - The same player won't alert again for 5 minutes.
 - **Test alert** (Sell Summons window or Settings) shows a sample so you can place it. If the card ever ends up somewhere you can't see it, `/ts alerts reset` puts it back at the top centre.
 
+## Trade coverage
+
+`/ts coverage` opens a breakdown of the Trade layers your guild is listening to. On WoW Forever, Trade chat is per layer: a channel named *Trade - English 42* is layer 42's Trade chat.
+
+- **Trade layers:** each layer someone in the guild sees, by number, with how many TravelShare users are on it and who they are, you included. The header lists every covered layer (*3 covered: 7, 42, 46*). Only online guildmates count. Guildmates on an older TravelShare version show up as *Channels unknown*, because older versions don't report their channels.
+- **Your channels:** every channel you're in, by number, with the Trade ones highlighted.
+- **Guild roster:** every member, online first, with whether they have TravelShare, which version, and which Trade layer they see. Offline members who had it show when it was last seen.
+
+Opening the window (or **Refresh**) asks the guild, and TravelShare users answer within a few seconds. Each user also tells the guild whenever they join or leave a Trade channel. A channel counts as Trade if its name starts with "Trade", or if it delivered Trade chat.
+
 ## Settings
 
 Open settings with the **Settings** button, a right-click on the minimap button, `/ts config`, or the game menu under **Options > AddOns > TravelShare**.
 
 - **Guild sharing:** share with guild, auto-reply to `!summons` (summons only), and new-listing notifications.
 - **Filtering:** require mage/warlock, and record portals outside capitals.
-- **Display:** minimap button, and how long listings are kept (5 to 60 minutes).
+- **Display:** minimap button, price format, and how long listings are kept (forever, or 5 minutes to 24 hours; default 60 minutes).
 - **Chat sources:** Trade, say, yell, the summon channels, and other channels (General, LFG, Services, ...), each on or off.
 - **Summon channels:**
   - *Join /summons and /summon for me* joins both channels as permanent channels, so the game rejoins them at every login on every character. Unticking it leaves only the channels TravelShare joined itself, never ones you joined yourself.
   - If you `/leave` one of them by hand, TravelShare won't rejoin it until you untick and re-tick the option.
+  - At login it waits until the game has joined its own channels (General, Trade, LocalDefense, LookingForGroup, ...), so those keep their usual numbers and the summon channels come after them. If the game restored a summon channel TravelShare joined ahead of them, TravelShare leaves and rejoins it on your next click on a TravelShare control, so it moves to the end (the game only allows leaving a channel from a click).
   - *Show their messages in chat* puts those channels in your main chat window, or keeps them out of all chat windows while TravelShare still reads them.
   - If the game won't let an add-on join a channel outside a click, the join is retried on your next click on any TravelShare control.
 - **Cache:** clear your local cache (click twice to confirm).
@@ -117,7 +128,7 @@ Open settings with the **Settings** button, a right-click on the minimap button,
 /ts config              open settings
 /ts sync                ask guildmates for their caches
 /ts post                post cached summons to guild chat
-/ts ttl <minutes>       listing lifetime (default 15)
+/ts ttl <minutes>       listing lifetime (default 60; 0 = forever, up to 1440 = 24 hours)
 /ts share on|off        guild addon sharing (default on)
 /ts autoreply on|off    answer !summons in guild chat (default off)
 /ts notify on|off       chat alert when a guildmate shares a new listing
@@ -125,6 +136,7 @@ Open settings with the **Settings** button, a right-click on the minimap button,
 /ts channel trade|say|yell|summon|other  toggle a chat source
 /ts anywhere on|off     record portals outside capitals (testing)
 /ts sell                open the Sell Summons window
+/ts coverage            Trade channel coverage and who in the guild has TravelShare
 /ts alerts on|off|here|test|reset  summon request alerts; "here" allows this zone, "reset" moves the card back
 /ts debug               print why each portal/summon message was recorded or skipped
 /ts minimap             toggle the minimap button
@@ -157,6 +169,8 @@ Messages are tab-separated on the `TravelShare` addon prefix, sent on the `GUILD
 | `A` (announce) | seller, class, kind, destinations, age in seconds, price, city, channel, original observer, message |
 | `R` (closed) | seller, kind, age |
 | `Q` (sync request) | (no fields) |
+| `H` (hello) | add-on version, the Trade channels you're in |
+| `P` (coverage ping) | (no fields); everyone answers with `H` |
 
 Times are sent as "seconds ago", so differences between players' clocks don't matter. Sending is rate-limited to stay under Blizzard's per-prefix addon-message throttle.
 
@@ -181,8 +195,8 @@ GitHub Actions runs these specs on every push to `main` and on every pull reques
 1. Bump `## Version:` in `TravelShare/TravelShare.toc` (and `## Interface:` after a client patch), then commit.
 2. Tag that commit with the same version and push the tag:
    ```
-   git tag v1.0.2
-   git push origin main v1.0.2
+   git tag v1.0.3
+   git push origin main v1.0.3
    ```
 3. `.github/workflows/release.yml` then:
    - runs the specs;

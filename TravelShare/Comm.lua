@@ -11,6 +11,7 @@
 --   (from/fromZone come after msg so older clients, which read msg as field 13, still work.)
 --   R  close     : R, proto, seller, kind(p|s|*), age
 --   Q  sync req  : Q, proto
+--   H, P          : Trade channel coverage (Coverage.lua)
 -- Times are sent as "seconds ago" so clock differences between players don't matter.
 
 local _, ns = ...
@@ -20,6 +21,8 @@ ns.Comm = Comm
 
 local PREFIX = "TravelShare"
 local PROTO = 1
+Comm.PROTO = PROTO
+Comm.handlers = {} -- extra message types: typ -> function(fields, sender)
 local SEP = "\t"
 local MAX_LEN = 255
 
@@ -277,7 +280,9 @@ end
 local function onAddonMessage(text, sender)
     local f = split(text)
     local typ, proto = f[1], tonumber(f[2])
+    ns.Fire("PEER_MESSAGE", sender) -- they run TravelShare (any version)
     if not proto or proto ~= PROTO then return end -- different protocol version
+    if Comm.handlers[typ] then return Comm.handlers[typ](f, sender) end
 
     if typ == "A" then
         local e = decodeAnnounce(f, sender)
@@ -489,3 +494,10 @@ end)
 
 -- Exposed for the UI
 Comm.BuildChatLines = buildChatLines
+
+-- Queue a guild addon message. key dedupes (one queued message per key); build() makes the text
+-- at send time.
+function Comm.Send(key, build)
+    if not IsInGuild() then return end
+    enqueue({ key = key, build = function() return build() end })
+end

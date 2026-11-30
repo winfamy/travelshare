@@ -139,10 +139,26 @@ local function build()
     widgets[#widgets + 1] = priceBox
     left:Add(priceBox, 8)
 
-    local ttl = T.Slider(frame, "Keep listings for", 5, 60, 1,
-        function() return math.floor(S().ttl / 60) end,
-        function(v) S().ttl = v * 60; ns.Cache:Prune(); ns.Fire("CACHE_CHANGED") end,
-        function(v) return v .. " min" end, COL_W)
+    -- Slider positions -> minutes (0 = keep forever), finer steps where they matter.
+    local TTL_STEPS = { 0, 5, 10, 15, 20, 30, 45, 60, 90, 120, 180, 240, 360, 480, 720, 960, 1200, 1440 }
+    Settings_.TTL_STEPS = TTL_STEPS
+    local function ttlStep(minutes)
+        local best, bestD = 1, math.huge
+        for i, m in ipairs(TTL_STEPS) do
+            local d = math.abs(m - minutes)
+            if d < bestD then best, bestD = i, d end
+        end
+        return best
+    end
+    local ttl = T.Slider(frame, "Keep listings for", 1, #TTL_STEPS, 1,
+        function() return ttlStep(math.floor(S().ttl / 60 + 0.5)) end,
+        function(v)
+            v = math.max(1, math.min(#TTL_STEPS, v))
+            S().ttl = TTL_STEPS[v] * 60; ns.Cache:Prune(); ns.Fire("CACHE_CHANGED")
+        end,
+        function(v) return ns.FormatTTL(TTL_STEPS[math.max(1, math.min(#TTL_STEPS, v))] * 60) end, COL_W)
+    T.Tooltip(ttl.slider, "Keep listings for",
+        "How long a listing stays after the seller's last ad, from forever (far left) to 24 hours. A seller saying they're done always removes it.")
     widgets[#widgets + 1] = ttl
     left:Add(ttl, 8)
 
