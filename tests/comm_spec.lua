@@ -633,6 +633,102 @@ do
 end
 
 -------------------------------------------------------------------------------
+-- 6d. Summon requests are shared with the guild
+-------------------------------------------------------------------------------
+do
+    local function sentOf(typ)
+        local out = {}
+        for _, m in ipairs(sentAddon) do if m.msg:sub(1, #typ + 1) == typ .. "	" then out[#out + 1] = m.msg end end
+        return out
+    end
+    clock = clock + 60
+    sentAddon = {}
+    trade("WTB summon to Kargath 1g", "Wantsum", "PRIEST")
+    runTimers()
+    local b = sentOf("B")
+    check("local request broadcast", #b == 1 and b[1]:find("^B	1	Wantsum%-Realm	PRIEST	KARGATH	") ~= nil, b[1])
+    check("request msg on the wire", b[1] and b[1]:find("WTB summon to Kargath 1g$") ~= nil, b[1])
+
+    -- The same ask again soon: not re-sent.
+    clock = clock + 20
+    trade("WTB summon to Kargath 1g", "Wantsum", "PRIEST")
+    runTimers()
+    check("repeat request not re-sent", #sentOf("B") == 1, #sentOf("B"))
+
+    -- A guildmate's request: listed with who heard it, not re-broadcast.
+    sentAddon = {}
+    addonFrom("Ann-Realm", "B	1	Faraway-Realm	ROGUE	BRD,NOPE	30	20000	2g	Ironforge	T	LF summon to BRD 2g")
+    local r = ns.Requests:Get("Faraway-Realm")
+    check("remote request stored", r ~= nil and r.source == "Ann-Realm" and r.zone == "Ironforge" and r.price == 20000)
+    check("remote request: unknown codes dropped", r and #r.dests == 1 and r.dests[1] == "BRD")
+    check("remote request age", r and r.seenAt == time() - 30, r and (time() - r.seenAt))
+    runTimers()
+    check("remote request not relayed", #sentOf("B") == 0, #sentOf("B"))
+
+    -- A copy of an ask we heard ourselves doesn't replace ours.
+    addonFrom("Ann-Realm", "B	1	Wantsum-Realm	PRIEST	KARGATH	10	10000	1g	Orgrimmar	T	WTB summon to Kargath 1g")
+    check("own copy kept", ns.Requests:Get("Wantsum-Realm").source == nil)
+
+    -- A guildmate sent the ask a moment before us: we don't send it again.
+    sentAddon = {}
+    addonFrom("Ann-Realm", "B	1	Racer-Realm	PRIEST	KARGATH	0			Orgrimmar	T	WTB summon to Kargath")
+    trade("WTB summon to Kargath", "Racer", "PRIEST")
+    runTimers()
+    check("duplicate broadcast suppressed", #sentOf("B") == 0, #sentOf("B"))
+
+    -- "nvm got one": dropped here and sent as done; guildmates' older copies stay out.
+    sentAddon = {}
+    clock = clock + 5
+    trade("nvm got one", "Wantsum", "PRIEST")
+    runTimers()
+    check("done removes request", ns.Requests:Get("Wantsum-Realm") == nil)
+    local d = sentOf("D")
+    check("done broadcast", #d == 1 and d[1]:find("^D	1	Wantsum%-Realm	%d+$") ~= nil, d[1])
+    addonFrom("Ann-Realm", "B	1	Wantsum-Realm	PRIEST	KARGATH	20				T	WTB summon to Kargath 1g")
+    check("older copy after done ignored", ns.Requests:Get("Wantsum-Realm") == nil)
+
+    -- A guildmate says it's done.
+    addonFrom("Ann-Realm", "D	1	Faraway-Realm	0")
+    check("remote done removes", ns.Requests:Get("Faraway-Realm") == nil)
+    -- ...but not an ask posted after their done.
+    addonFrom("Ann-Realm", "B	1	Later-Realm			0				T	summon pls")
+    addonFrom("Ann-Realm", "D	1	Later-Realm	60")
+    check("done older than the ask ignored", ns.Requests:Get("Later-Realm") ~= nil)
+
+    -- Removing from the list keeps synced copies out too.
+    ns.Requests:Remove("Later-Realm")
+    addonFrom("Bob-Realm", "B	1	Later-Realm			1				T	summon pls")
+    check("removed request stays removed", ns.Requests:Get("Later-Realm") == nil)
+
+    -- Sync requests are answered with requests too.
+    clock = clock + 60
+    trade("WTB summon to Kargath 3g", "Syncme", "PRIEST")
+    runTimers()
+    sentAddon = {}
+    clock = clock + 30
+    addonFrom("Newguy2-Realm", "Q	1")
+    runTimers()
+    local found
+    for _, m in ipairs(sentOf("B")) do if m:find("Syncme-Realm", 1, true) then found = true end end
+    check("sync answer includes requests", found)
+
+    -- Sharing off: nothing sent.
+    ns.db.settings.share = false
+    sentAddon = {}
+    clock = clock + 200
+    trade("WTB summon to Everlook", "Private", "PRIEST")
+    runTimers()
+    check("no request broadcast with sharing off", #sentOf("B") == 0)
+    ns.db.settings.share = true
+
+    -- Malformed messages are ignored.
+    addonFrom("Ann-Realm", "B	1				x")
+    addonFrom("Ann-Realm", "D	1")
+    check("malformed ignored", true)
+    ns.Requests:_Reset()
+end
+
+-------------------------------------------------------------------------------
 -- 7. Expiry
 -------------------------------------------------------------------------------
 clock = clock + ns.db.settings.ttl + 1

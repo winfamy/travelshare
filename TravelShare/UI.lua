@@ -152,15 +152,76 @@ end
 -------------------------------------------------------------------------------
 
 local MENU_W, ITEM_H = 224, 22
+local menu, openMenu, showCopyBox
+
+-- Right-click on "Share in guild chat" opens these instead.
+local SHARE_ITEMS = {
+    { label = "Share in party chat",   run = function(e) ns.Comm:ShareListing(e, "PARTY") end,
+      enabled = function() return IsInGroup and IsInGroup() and true or false end,
+      disabledLabel = "Share in party chat (no party)" },
+    { label = "Copy text",             run = function(e) showCopyBox(ns.Comm.ShareText(e)) end },
+}
+
 local MENU_ITEMS = {
     { label = "Whisper \"inv\"",       run = function(e) whisperInv(e.seller) end },
     { label = "Open whisper",          run = function(e) whisper(e.seller) end },
     -- Guild chat only ever carries summons, so the item is greyed out on portal listings.
+    -- Right-click it for party chat or to copy the text.
     { label = "Share in guild chat",   run = function(e) ns.Comm:ShareListing(e) end,
       enabled = function(e) return e.kind == "summon" end,
-      disabledLabel = "Share in guild chat (summons only)" },
+      disabledLabel = "Share in guild chat (summons only)",
+      rightClick = function(e) openMenu(e, SHARE_ITEMS) end,
+      tip = "Right-click to share in party chat or copy the text." },
 }
-local menu
+
+-------------------------------------------------------------------------------
+-- Copy box: WoW add-ons can't write to the clipboard, so show the text selected for Ctrl+C.
+-------------------------------------------------------------------------------
+
+local copyBox
+showCopyBox = function(text)
+    if not copyBox then
+        local f = T.Window("TravelShareCopyBox", 460, 92, "Copy text", "Ctrl+C to copy, Escape to close")
+        f:SetFrameStrata("DIALOG")
+        f:SetPoint("CENTER", UIParent, "CENTER", 0, 120)
+        local eb = CreateFrame("EditBox", nil, f)
+        eb:SetPoint("TOPLEFT", f, "TOPLEFT", 12, -44)
+        eb:SetPoint("RIGHT", f, "RIGHT", -12, 0)
+        eb:SetHeight(28)
+        eb:SetAutoFocus(false)
+        eb:SetFont(STANDARD_TEXT_FONT, 12, "")
+        eb:SetTextColor(C.text[1], C.text[2], C.text[3])
+        eb:SetTextInsets(8, 8, 0, 0)
+        T.Panel(eb, C.panel, C.accent)
+        -- Keep the text as it was if someone types into it; close once it's been copied.
+        eb:SetScript("OnTextChanged", function(self, user)
+            if user and self.text and self:GetText() ~= self.text then
+                self:SetText(self.text); self:HighlightText()
+            end
+        end)
+        eb:SetScript("OnKeyDown", function(self, key)
+            if key == "C" and IsControlKeyDown and IsControlKeyDown() then
+                C_Timer.After(0, function() f:Hide() end)
+                ns.Print("Copied.")
+            end
+        end)
+        eb:SetScript("OnEscapePressed", function() f:Hide() end)
+        eb:SetScript("OnEnterPressed", function() f:Hide() end)
+        eb:SetScript("OnEditFocusLost", function(self) self:HighlightText(0, 0) end)
+        eb:SetScript("OnMouseUp", function(self) self:HighlightText() end)
+        f:SetScript("OnHide", function() eb:ClearFocus() end)
+        f.edit = eb
+        copyBox = f
+    end
+    local eb = copyBox.edit
+    eb.text = text or ""
+    eb:SetText(eb.text)
+    copyBox:Show()
+    eb:SetFocus()
+    eb:HighlightText()
+end
+UI.ShowCopyBox = showCopyBox
+function UI:CopyBox() return copyBox end
 
 local function closeMenu()
     if menu and menu:IsShown() then menu:Hide() end
@@ -200,18 +261,33 @@ local function menuButton(i)
     local b = menu.items[i]
     if b then return b end
     b = T.Button(menu, "", MENU_W - 12, ITEM_H, "ghost")
-    b:SetScript("OnClick", function(self)
+    b:RegisterForClicks("LeftButtonUp", "RightButtonUp")
+    b:SetScript("OnClick", function(self, button)
         local e, item = menu.entry, self.item
+        if button == "RightButton" then
+            -- Items with a right-click menu open it in place; others ignore right-clicks.
+            if e and item and item.rightClick then closeMenu(); item.rightClick(e) end
+            return
+        end
         closeMenu()
         if e and item then item.run(e) end
     end)
+    b:HookScript("OnEnter", function(self)
+        if not (self.item and self.item.tip and self:IsEnabled()) then return end
+        local tip = self.item.tip
+        if type(tip) == "function" then tip = tip(menu.entry) end
+        GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
+        GameTooltip:AddLine(tip, C.muted[1], C.muted[2], C.muted[3], true)
+        GameTooltip:Show()
+    end)
+    b:HookScript("OnLeave", function() if GameTooltip then GameTooltip:Hide() end end)
     menu.items[i] = b
     return b
 end
 
--- Open a menu at the cursor for `e`. items: { label, run(e), show(e)?, enabled(e)?, disabledLabel? }.
--- `name`/`class` set the title (defaults: e.seller / e.class).
-local function openMenu(e, items, name, class)
+-- Open a menu at the cursor for `e`. items: { label, run(e), show(e)?, enabled(e)?, disabledLabel?,
+-- rightClick(e)?, tip (string or function(e))? }. `name`/`class` set the title (defaults: e.seller / e.class).
+openMenu = function(e, items, name, class)
     if not menu then buildMenu() end
     items = items or MENU_ITEMS
     name = name or e.seller

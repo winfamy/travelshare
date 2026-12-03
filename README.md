@@ -73,15 +73,25 @@ Guildmates' classes come from the guild roster and from chat. A name whose class
 - Hover a row to see the seller's full message, the city and channel it came from, and when it expires.
 - **Left-click** a row to open a whisper to the seller.
 - **Middle-click** a row to hide that ad. From then on, the same seller posting the exact same text is ignored, whether you see it in chat or a guildmate syncs it. A different ad from them still shows. Only your list changes; guildmates keep theirs. A hidden ad is forgotten a day after it was last posted, and `/ts clear` forgets them all.
-- **Right-click** a row for a menu: **Whisper "inv"** sends the seller the word *inv* so they invite you; **Open whisper** opens a whisper to type your own message. **Share in guild chat** posts that one listing to guild chat, like `[TravelShare] Summons BRD 2g - /w Linklock - seen 45s ago`. It is greyed out on portal listings, since only summons go to guild chat. Click anywhere else or press Escape to close it.
+- **Right-click** a row for a menu: **Whisper "inv"** sends the seller the word *inv* so they invite you; **Open whisper** opens a whisper to type your own message. **Share in guild chat** posts that one listing to guild chat, like `[TravelShare] Summons BRD 2g - /w Linklock - seen 45s ago`. It is greyed out on portal listings, since only summons go to guild chat. **Right-click** it instead for **Share in party chat**, or **Copy text**, which shows the same line selected so you can press Ctrl+C and paste it anywhere. Click anywhere else or press Escape to close it.
 
 ## Selling summons
 
 For warlocks: **Sell Summons** (button in the main window, or `/ts sell`) lists players asking for a summon, e.g. *"WTB summon to Kargath 1g"*, *"LF lock for a summon to BRD"* or *"can someone summon me to ZF"*.
-- Requests are read from every chat source, anywhere, and kept for 10 minutes (change this in Settings). They're kept on your computer only and aren't shared with the guild.
-- When someone says they're sorted (*"nvm got one"*), their request is removed.
+- Requests are read from every chat source, anywhere, and kept for 10 minutes (change this in Settings).
+- Requests are shared with guildmates running TravelShare (unless guild sharing is off), so a warlock out in the world sees asks heard in Trade. A shared request shows *via* the guildmate who heard it. **Sync** pulls guildmates' requests along with their offers.
+- When someone says they're sorted (*"nvm got one"*), their request is removed, for your guildmates too. **Remove from list** only changes your list, and a guildmate syncing the same ask won't bring it back.
 - **All requests** / **To <your zone>** switch between every request and the ones wanting the zone you're in.
-- **Left-click** a row to whisper the player. **Right-click** for **Invite to group**, **Whisper "I can summon you"** (sends *"I can summon you to Kargath. Want an invite?"*), **Open whisper** and **Remove from list**.
+- The top line shows the zone you're in and your price there.
+- **Left-click** a row to whisper the player. **Right-click** for **Invite to group**, **Whisper offer + invite** (sends your whisper, see below, and invites them), **Open whisper** and **Remove from list**.
+
+### Whisper & prices
+
+**Whisper & prices** (Sell Summons window, or `/ts offer`) sets what you charge and what you whisper when you middle-click an alert.
+- **Whisper:** the text sent to the player. `{cost}` becomes your price in the zone you're standing in and `{zone}` that zone's name. The default is *"Hi! I can summon you to {zone} for {cost}. Sending you an invite now."* **Reset to default** brings it back. The line under the box shows exactly what will be sent.
+- **Summon price:** a price for the zone you're in, and one for every other zone. Type gold as `5`, `2.5`, `2g50s` or `free`; leave it empty for none. With no price set, `{cost}` says *tips*.
+- Zones with their own price are listed below; **x** removes one.
+- `/ts price 5` sets the price in the zone you're in, `/ts price default 2g` the price for every other zone, and `/ts price clear` / `/ts price default clear` removes them.
 
 ### Alerts
 
@@ -90,7 +100,8 @@ When someone asks for a summon, a card pops up near the top of the screen. It sh
 - Alerts only appear in zones you've allowed. Tick **Alert me in <zone>** in the Sell Summons window, type `/ts alerts here`, or turn on **Alert in every zone** in Settings.
 - Turn on **Only requests to the zone I'm in** to skip requests for other places (for example, BRD requests while you're in Orgrimmar).
 - Hover a request in the Sell Summons window to see why it didn't alert, or type `/ts debug` to get a chat line for each skipped alert.
-- **Left-click** the card to whisper the player, **right-click** to dismiss it, **shift-right-click** to stop alerts until you log in again (or `/ts alerts on`). Drag it to move it.
+- **Left-click** the card to invite the player, **middle-click** to whisper them your offer (see [Whisper & prices](#whisper--prices)) and invite them, **right-click** to dismiss it, **shift-right-click** to stop alerts until you log in again (or `/ts alerts on`). Drag it to move it. Hover the card to see the whisper it will send.
+- Requests shared by a guildmate alert too, as long as they were heard in the last 2 minutes.
 - The same player won't alert again for 5 minutes.
 - **Test alert** (Sell Summons window or Settings) shows a sample so you can place it. If the card ever ends up somewhere you can't see it, `/ts alerts reset` puts it back at the top centre.
 
@@ -138,6 +149,8 @@ Open settings with the **Settings** button, a right-click on the minimap button,
 /ts sell                open the Sell Summons window
 /ts coverage            Trade channel coverage and who in the guild has TravelShare
 /ts alerts on|off|here|test|reset  summon request alerts; "here" allows this zone, "reset" moves the card back
+/ts offer               set the alert whisper and your summon prices
+/ts price <gold>|clear  your summon price in this zone; /ts price default <gold>|clear for other zones
 /ts debug               print why each portal/summon message was recorded or skipped
 /ts minimap             toggle the minimap button
 /ts test <message>      show how a message would be parsed

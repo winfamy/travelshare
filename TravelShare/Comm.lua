@@ -11,6 +11,9 @@
 --   (from/fromZone come after msg so older clients, which read msg as field 13, still work.)
 --   R  close     : R, proto, seller, kind(p|s|*), age
 --   Q  sync req  : Q, proto
+--   B  request   : B, proto, buyer, class, dests(csv), age, price, priceText, zone, chan, msg
+--   D  req done  : D, proto, buyer, age
+--   (B/D: summon requests for Sell Summons; older clients ignore message types they don't know.)
 --   H, P          : Trade channel coverage (Coverage.lua)
 -- Times are sent as "seconds ago" so clock differences between players don't matter.
 
@@ -31,6 +34,7 @@ local HEARD_WINDOW = 30      -- treat a guildmate's sighting within this many se
 local SYNC_COOLDOWN = 15     -- min seconds between our own sync requests
 local RESPOND_COOLDOWN = 20  -- min seconds between answering sync requests
 local MAX_SYNC_ENTRIES = 25
+local MAX_SYNC_REQUESTS = 15
 local POST_COOLDOWN = 30
 local AUTOREPLY_COOLDOWN = 45
 local CHAT_TAG = "[TravelShare]"
@@ -194,6 +198,37 @@ local function decodeAnnounce(f, sender)
     }
 end
 
+local function encodeRequest(r)
+    local age = math.max(0, time() - r.seenAt)
+    local head = table.concat({
+        "B", PROTO, clean(r.buyer), clean(r.class or ""), table.concat(r.dests or {}, ","), age,
+        r.price and tostring(r.price) or "", clean(r.priceText or ""), clean(r.zone or ""), clean(r.channel or ""),
+    }, SEP) .. SEP
+    return head .. utf8Truncate(clean(r.msg or ""), MAX_LEN - #head)
+end
+
+local function decodeRequest(f, sender)
+    local buyer, age = f[3], tonumber(f[6])
+    if not buyer or buyer == "" or not age or age < 0 then return nil end
+    local dests = {}
+    local byId = ns.Locations.byId
+    for code in (f[5] or ""):gmatch("[^,]+") do
+        if byId[code] then dests[#dests + 1] = code end
+    end
+    return {
+        buyer     = buyer,
+        class     = f[4] ~= "" and f[4] or nil,
+        dests     = dests,
+        price     = tonumber(f[7]),
+        priceText = f[8] ~= "" and f[8] or nil,
+        zone      = f[9] ~= "" and f[9] or nil,
+        channel   = f[10] ~= "" and f[10] or nil,
+        msg       = f[11] or "",
+        seenAt    = time() - age,
+        source    = sender,
+    }
+end
+
 -------------------------------------------------------------------------------
 -- Outgoing
 -------------------------------------------------------------------------------
@@ -237,6 +272,41 @@ ns.On("LOCAL_CLOSED", function(seller, kind, at)
     }, true)
 end)
 
+-- Summon requests: same queue and duplicate check as offers, keyed by buyer.
+local function requestKey(buyer) return "B:" .. buyer end
+
+local function queueRequest(buyer, front)
+    local k = requestKey(buyer)
+    enqueue({
+        key = k,
+        build = function()
+            local r = ns.Requests:Get(buyer)
+            if not r or not ns.Requests:IsFresh(r) then return nil end
+            if recentlyHeard(k, r.seenAt) then return nil end -- a guildmate just sent it
+            r.lastAnnounced = time()
+            noteHeard(k, r.seenAt)
+            return encodeRequest(r)
+        end,
+    }, front)
+end
+
+ns.On("LOCAL_REQUEST", function(r, changed)
+    if not canShare() then return end
+    if changed or not r.lastAnnounced or time() - r.lastAnnounced >= REANNOUNCE_AFTER then
+        local buyer = r.buyer
+        C_Timer.After(math.random() * 2, function() queueRequest(buyer, true) end)
+    end
+end)
+
+ns.On("LOCAL_REQUEST_DONE", function(buyer, at)
+    if not canShare() then return end
+    enqueue({
+        build = function()
+            return table.concat({ "D", PROTO, clean(buyer), math.max(0, time() - at) }, SEP)
+        end,
+    }, true)
+end)
+
 function Comm:RequestSync(manual)
     if not IsInGuild() then
         if manual then ns.Print("You're not in a guild.") end
@@ -271,6 +341,14 @@ local function respondToSync()
     for i = 1, math.min(#list, MAX_SYNC_ENTRIES) do
         queueAnnounce(ns.Cache.Key(list[i].seller, list[i].kind))
     end
+
+    -- Summon requests: first-hand ones first, then newest.
+    local reqs = ns.Requests:List("all")
+    table.sort(reqs, function(a, b)
+        if (a.source == nil) ~= (b.source == nil) then return a.source == nil end
+        return a.seenAt > b.seenAt
+    end)
+    for i = 1, math.min(#reqs, MAX_SYNC_REQUESTS) do queueRequest(reqs[i].buyer) end
 end
 
 -------------------------------------------------------------------------------
@@ -297,6 +375,18 @@ local function onAddonMessage(text, sender)
         local seller, code, age = f[3], f[4], tonumber(f[5])
         if not seller or not age then return end
         ns.Cache:Close(seller, CODE_TO_KIND[code], time() - age, false)
+    elseif typ == "B" then
+        local r = decodeRequest(f, sender)
+        if not r then return end
+        local k = requestKey(r.buyer)
+        noteHeard(k, r.seenAt)
+        local mine = ns.Requests:Get(r.buyer)
+        if mine and math.abs(mine.seenAt - r.seenAt) <= HEARD_WINDOW then mine.lastAnnounced = time() end
+        ns.Requests:UpsertRemote(r)
+    elseif typ == "D" then
+        local buyer, age = f[3], tonumber(f[4])
+        if not buyer or buyer == "" or not age then return end
+        ns.Requests:Done(buyer, time() - age, true)
     elseif typ == "Q" then
         -- Random delay; whoever answers first suppresses duplicate entries for the rest.
         C_Timer.After(1 + math.random() * 3, respondToSync)
@@ -368,23 +458,27 @@ function Comm:PostToGuild(kindArg)
 end
 
 -- All triggers answer with summons; portals aren't posted to guild chat.
--- Share one listing in guild chat (row menu). Summons only, like every guild chat post.
+-- Share one listing in guild chat (row menu), or in party chat ("PARTY"). Summons only, like
+-- every guild chat post.
 local SHARE_COOLDOWN = 5
+local SHARE_WHERE = { GUILD = "guild chat", PARTY = "party chat" }
 local lastShare, lastShareKey = 0, nil
-function Comm:ShareListing(e)
+function Comm:ShareListing(e, chatType)
+    chatType = chatType or "GUILD"
     if not e or e.kind ~= "summon" then
-        ns.Print("Only summons are posted to guild chat.")
+        ns.Print("Only summons are posted to " .. (SHARE_WHERE[chatType] or "chat") .. ".")
         return false
     end
-    if not IsInGuild() then ns.Print("You're not in a guild."); return false end
-    local now, k = GetTime(), ns.Cache.Key(e.seller, e.kind)
+    if chatType == "GUILD" and not IsInGuild() then ns.Print("You're not in a guild."); return false end
+    if chatType == "PARTY" and not (IsInGroup and IsInGroup()) then ns.Print("You're not in a party."); return false end
+    local now, k = GetTime(), chatType .. "|" .. ns.Cache.Key(e.seller, e.kind)
     if now - lastShare < SHARE_COOLDOWN or (k == lastShareKey and now - lastShare < POST_COOLDOWN) then
         ns.Print("You just shared that. Please wait a moment.")
         return false
     end
     local line = Comm.ShareText(e)
     lastShare, lastShareKey = now, k
-    ns.SendChat(line, "GUILD")
+    ns.SendChat(line, chatType)
     return true
 end
 

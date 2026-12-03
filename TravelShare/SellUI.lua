@@ -11,15 +11,15 @@ local C = T.C
 local ROW_H = 22
 local NUM_ROWS = 12
 local PAD = 14
-local WIDTH = 780
+local WIDTH = 840
 local SCROLL_W = 10
 
 local COLUMNS = {
     { label = "Player",   width = 150 },
-    { label = "Wants",    width = 290 },
+    { label = "Wants",    width = 330 },
     { label = "Offering", width = 100 },
     { label = "Seen",     width = 60 },
-    { label = "Heard in", width = 140 },
+    { label = "Heard in", width = 160 },
 }
 
 local FILTERS = {
@@ -38,24 +38,11 @@ local function U() return ns.UI.Util end
 
 local function destText(r) return ns.Parser.DestNames("summon", r.dests, false) end
 
-local function invite(name)
-    if C_PartyInfo and C_PartyInfo.InviteUnit then
-        C_PartyInfo.InviteUnit(name)
-    elseif InviteUnit then
-        InviteUnit(name)
-    end
-end
-
-local function offerText(r)
-    if r.dests and #r.dests > 0 then
-        return ("I can summon you to %s. Want an invite?"):format(ns.Parser.DestNames("summon", r.dests, true))
-    end
-    return "I can summon you. Where to?"
-end
-
+-- The offer whisper is your template from Whisper & prices (Offer.lua).
 local MENU_ITEMS = {
-    { label = "Invite to group",            run = function(r) invite(r.buyer) end },
-    { label = "Whisper \"I can summon you\"", run = function(r) ns.SendChat(offerText(r), "WHISPER", nil, r.buyer) end },
+    { label = "Invite to group",            run = function(r) ns.Offer.Invite(r.buyer) end },
+    { label = "Whisper offer + invite",     run = function(r) ns.Offer.WhisperAndInvite(r.buyer) end,
+      tip = function() return "Whispers: \"" .. ns.Offer.Text() .. "\"" end },
     { label = "Open whisper",               run = function(r) U().whisper(r.buyer) end },
     { label = "Remove from list",           run = function(r) ns.Requests:Remove(r.buyer) end },
 }
@@ -79,6 +66,9 @@ local function tooltip(self, r)
     local chan = ns.CHANNEL_NAMES[r.channel] or "?"
     GameTooltip:AddDoubleLine("Heard", ns.FormatAge(time() - r.seenAt) .. " ago in " .. chan ..
         (r.zone and (", " .. r.zone) or ""), m[1], m[2], m[3], 1, 1, 1)
+    if r.source then
+        GameTooltip:AddDoubleLine("Shared by", ns.ShortName(r.source), m[1], m[2], m[3], 1, 1, 1)
+    end
     local why = ns.Alert:Why(r)
     if why then
         GameTooltip:AddDoubleLine("Alert", "none: " .. why, m[1], m[2], m[3], C.gold[1], C.gold[2], C.gold[3])
@@ -158,7 +148,11 @@ local function fillRow(row, r, now, stripe, zone, sub)
         C.text[2] + (C.dim[2] - C.text[2]) * fade,
         C.text[3] + (C.dim[3] - C.text[3]) * fade)
     local chan = ns.CHANNEL_NAMES[r.channel] or "?"
-    row.cells[5]:SetText(chan .. (r.zone and (T.Hex(C.dim) .. "  " .. r.zone .. "|r") or ""))
+    if r.source then
+        row.cells[5]:SetText(chan .. "  " .. U().sourceString(r))
+    else
+        row.cells[5]:SetText(chan .. (r.zone and (T.Hex(C.dim) .. "  " .. r.zone .. "|r") or ""))
+    end
     row:Show()
 end
 
@@ -206,8 +200,11 @@ function SellUI:Refresh()
     else
         alertState = T.Hex(C.dim) .. "no alerts in this zone|r"
     end
+    local price = ns.Offer.PriceFor(zone)
     statusText:SetText("You're in " .. T.Hex(C.text) .. (zone or "?") .. "|r" ..
-        (sub and sub ~= zone and (T.Hex(C.dim) .. " (" .. sub .. ")|r") or "") .. "   " .. alertState)
+        (sub and sub ~= zone and (T.Hex(C.dim) .. " (" .. sub .. ")|r") or "") ..
+        "   " .. T.Hex(C.muted) .. "your price|r " .. T.Hex(C.text) ..
+        (price and ns.Offer.FormatGold(price) or (T.Hex(C.dim) .. "not set")) .. "|r   " .. alertState)
     alertCheck.text:SetText("Alert me in " .. (zone or "this zone"))
     alertCheck:Refresh()
 
@@ -265,8 +262,15 @@ local function build()
     settings:SetPoint("TOPRIGHT", frame, "TOPRIGHT", -PAD, -row1)
     settings:SetScript("OnClick", function() ns.Channels:OnUserClick(); ns.Settings:Toggle() end)
 
+    local offer = T.Button(frame, "Whisper & prices", 124, 26, "ghost")
+    offer:SetPoint("RIGHT", settings, "LEFT", -6, 0)
+    offer:SetScript("OnClick", function() ns.Channels:OnUserClick(); ns.OfferUI:Toggle() end)
+    T.Tooltip(offer, "Whisper & prices",
+        "Set the whisper sent when you middle-click an alert, and what you charge in each zone.")
+    SellUI.offerButton = offer
+
     local test = T.Button(frame, "Test alert", 86, 26, "ghost")
-    test:SetPoint("RIGHT", settings, "LEFT", -6, 0)
+    test:SetPoint("RIGHT", offer, "LEFT", -6, 0)
     test:SetScript("OnClick", function() ns.Alert:Test() end)
     T.Tooltip(test, "Test alert", "Shows a sample alert so you can see it and drag it where you want it.")
 
@@ -286,7 +290,7 @@ local function build()
             a.zones[zone] = v or nil
             if v and not ns.AlertsEnabled() then ns.SetAlertsEnabled(true) end
             ns.Fire("ALERTS_CHANGED")
-        end, 220)
+        end, 210)
     alertCheck:SetPoint("RIGHT", test, "LEFT", -12, -2)
     T.Tooltip(alertCheck, "Alerts in this zone",
         "Pop up an alert when someone asks for a summon to the zone you're standing in. Each zone is remembered; tick it once per zone you sell summons from.")
@@ -364,3 +368,4 @@ function SellUI:Rows() return rows end
 
 ns.On("REQUESTS_CHANGED", function() SellUI:Refresh() end)
 ns.On("ALERTS_CHANGED", function() SellUI:Refresh() end)
+ns.On("OFFER_CHANGED", function() SellUI:Refresh() end)

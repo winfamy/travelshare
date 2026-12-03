@@ -25,6 +25,9 @@ local DEFAULTS = {
     leftManually = {},         -- channels the player /left while auto-join was on
     requestTtl = 10 * 60,      -- seconds a "WTB summon" request stays in the Sell Summons window
     sellFilter = "all",        -- Sell Summons window: "all" | "zone"
+    summonPrices = {},         -- [zone name] = copper: what you charge to summon to that zone
+    -- summonPriceDefault = copper for every other zone (unset: no price, {cost} says "tips")
+    -- summonWhisper = whisper template with {cost} and {zone} (unset: Offer.DEFAULT_WHISPER)
     alerts = {
         byChar = {},           -- [character] = true/false; unset: on for warlocks, off for everyone else
         allZones = false,      -- ...in every zone, or only in zones listed below
@@ -326,7 +329,7 @@ local function handleRequest(source, text, sender, class, dbg, label)
     local buyer = ns.FullName(sender)
     if not buyer then return true end
     if req.done then
-        local removed = ns.Requests:Remove(buyer)
+        local removed = ns.Requests:Done(buyer, time())
         if removed and dbg then ns.Debug("request done:", buyer) end
         return removed
     end
@@ -538,6 +541,8 @@ local HELP = {
     "/ts sell - open the Sell Summons window (players asking for a summon)",
     "/ts coverage - which Trade channels guildmates with TravelShare cover, and who has it",
     "/ts alerts on|off|here|test|reset - summon request alerts (%s); here = allow this zone, reset = move the card back",
+    "/ts price <gold>|clear - your summon price in this zone (now %s); /ts price default <gold>|clear for other zones",
+    "/ts offer - set the whisper sent from the alert and your prices per zone",
 }
 
 local function printHelp()
@@ -554,6 +559,35 @@ local function printHelp()
     print(HELP[12]); print(HELP[13]); print(HELP[14]); print(HELP[15])
     print(HELP[16])
     print(HELP[17]:format(stateText(ns.AlertsEnabled())))
+    print(HELP[18]:format(ns.Offer.CostText(ns.Requests.PlayerZone())))
+    print(HELP[19])
+end
+
+-- "/ts price 5", "/ts price default 2g50s", "/ts price clear", "/ts price" (show).
+local function priceCommand(rest)
+    local O = ns.Offer
+    local zone = ns.Requests.PlayerZone()
+    local arg = rest:lower()
+    local which = zone
+    local def = arg:match("^default%s*(.-)$") or arg:match("^other%s*(.-)$")
+    if def then which, arg = nil, def end
+    local label = def and "every other zone" or (zone or "this zone")
+    if arg == "" then
+        local p, from = O.PriceFor(which)
+        ns.Print(("Summon price for %s: %s%s"):format(label, p and O.FormatGold(p) or "not set",
+            from == "default" and " (your price for other zones)" or ""))
+        return
+    end
+    if not which and not def then ns.Print("Your zone isn't known yet."); return end
+    if arg == "clear" or arg == "none" or arg == "off" then
+        O.SetPrice(which, nil)
+        ns.Print("Summon price for " .. label .. " cleared.")
+        return
+    end
+    local ok, copper = O.ParseGold(arg)
+    if not ok then ns.Print("Usage: /ts price <gold>|clear  (e.g. 5, 2g50s, free), or /ts price default <gold>|clear"); return end
+    O.SetPrice(which, copper)
+    ns.Print("Summon price for " .. label .. ": " .. (copper and O.FormatGold(copper) or "not set"))
 end
 
 SLASH_TRAVELSHARE1 = "/ts"
@@ -645,6 +679,10 @@ SlashCmdList.TRAVELSHARE = function(msg)
             ns.SetAlertsEnabled(onOff(rest, ns.AlertsEnabled()))
             ns.Print("Summon request alerts " .. stateText(ns.AlertsEnabled()) .. " on this character")
         end
+    elseif cmd == "price" or cmd == "prices" then
+        priceCommand(rest)
+    elseif cmd == "offer" or cmd == "whisper" then
+        ns.OfferUI:Toggle()
     elseif cmd == "debug" then
         s.debug = not s.debug; ns.Print("Debug " .. stateText(s.debug))
     else

@@ -376,6 +376,34 @@ ok, err = pcall(function()
     ns.UI.OpenRowMenu(portalEntry)
     assert(items[3]:IsShown() and rawget(items[3], "_enabled") == false, "share greyed out for portals")
     assert(not ns.Comm:ShareListing(portalEntry) and #sent == 2, "portals never posted")
+    -- Right-click the share item: party chat or copy the text.
+    local summonEntry = rawget(entryRow, "node").entry
+    ns.UI.OpenRowMenu(summonEntry)
+    items[3].scripts.OnClick(items[3], "RightButton")
+    assert(menu:IsShown() and #sent == 2, "right-click on share opens its menu without posting")
+    assert(rawget(items[1], "item").label:find("party") and items[2]:IsShown() and not items[3]:IsShown(),
+        "share menu: party + copy only")
+    IsInGroup = function() return false end
+    ns.UI.OpenRowMenu(summonEntry); items[3].scripts.OnClick(items[3], "RightButton")
+    assert(rawget(items[1], "_enabled") == false, "party greyed out outside a group")
+    IsInGroup = function() return true end
+    ns.UI.OpenRowMenu(summonEntry); items[3].scripts.OnClick(items[3], "RightButton")
+    clock = clock + 10
+    items[1].scripts.OnClick(items[1], "LeftButton")
+    last = sent[#sent]
+    assert(#sent == 3 and last[2] == "PARTY" and last[1]:find("^%[TravelShare%] "), "shared in party chat")
+    -- Copy text: shows the exact line, selected, without sending anything.
+    ns.UI.OpenRowMenu(summonEntry); items[3].scripts.OnClick(items[3], "RightButton")
+    items[2].scripts.OnClick(items[2], "LeftButton")
+    local box = ns.UI:CopyBox()
+    assert(box and box:IsShown() and #sent == 3, "copy box shown, nothing sent")
+    assert(rawget(rawget(box, "edit"), "text") == ns.Comm.ShareText(summonEntry), "copy box holds the share line")
+    -- Right-clicking an item without its own menu does nothing.
+    ns.UI.OpenRowMenu(summonEntry)
+    items[1].scripts.OnClick(items[1], "RightButton")
+    assert(menu:IsShown() and #sent == 3, "plain items ignore right-click")
+    menu:Hide(); box:Hide()
+    IsInGroup = nil
     assert(invites == 0, "never invites")
     C_ChatInfo.SendChatMessage = nil
 end)
@@ -673,9 +701,12 @@ do
         items[1].scripts.OnClick(items[1])
         assert(invites == 1, "invite")
         row.scripts.OnClick(row, "RightButton")
+        items[2].scripts.OnEnter(items[2]); items[2].scripts.OnLeave(items[2]) -- tooltip from a function
         items[2].scripts.OnClick(items[2])
         assert(#sent == 1 and sent[1][2] == "WHISPER" and sent[1][3] == "Brdguy-Realm"
-            and sent[1][1]:find("summon you to BRD", 1, true), "offer whisper: " .. tostring(sent[1] and sent[1][1]))
+            and sent[1][1] == "Hi! I can summon you to Badlands for tips. Sending you an invite now.",
+            "offer whisper: " .. tostring(sent[1] and sent[1][1]))
+        assert(invites == 2, "whisper offer also invites")
         row.scripts.OnClick(row, "RightButton")
         items[4].scripts.OnClick(items[4])
         assert(ns.Requests:Get("Brdguy-Realm") == nil, "remove from list")
@@ -756,11 +787,46 @@ do
     yell("WTB summon to Badlands", "Sixth-Realm", "MAGE")
     check("alerts again after unmute", A:Shown())
 
-    -- Left-click whispers and closes.
-    local tells = 0
-    ChatFrameUtil = { SendTell = function(n) tells = tells + 1; assert(n == "Sixth-Realm") end }
-    card.scripts.OnClick(card, "LeftButton")
-    check("left-click whispers the asker", tells == 1 and not A:Shown())
+    -- Left-click invites and closes; no whisper.
+    do
+        local tells, invited, whispers = 0, {}, {}
+        ChatFrameUtil = { SendTell = function() tells = tells + 1 end }
+        C_PartyInfo = { InviteUnit = function(n) invited[#invited + 1] = n end }
+        C_ChatInfo.SendChatMessage = function(msg, chatType, _, target) whispers[#whispers + 1] = { msg, chatType, target } end
+        card.scripts.OnClick(card, "LeftButton")
+        check("left-click invites the asker", #invited == 1 and invited[1] == "Sixth-Realm" and #whispers == 0
+            and tells == 0 and not A:Shown())
+
+        -- Middle-click whispers the offer (price for this zone) and invites.
+        ns.Offer.SetPrice("Badlands", 50000)
+        clock = clock + 1
+        yell("WTB summon to Badlands", "Middle-Realm", "MAGE")
+        check("card up for middle-click", A:Shown())
+        card.scripts.OnEnter(card); card.scripts.OnLeave(card)
+        card.scripts.OnClick(card, "MiddleButton")
+        check("middle-click whispers", #whispers == 1 and whispers[1][2] == "WHISPER" and whispers[1][3] == "Middle-Realm"
+            and whispers[1][1] == "Hi! I can summon you to Badlands for 5g. Sending you an invite now.",
+            whispers[1] and whispers[1][1])
+        check("middle-click invites", #invited == 2 and invited[2] == "Middle-Realm" and not A:Shown())
+
+        -- Custom template with {cost}/{zone}, any case.
+        ns.Offer.SetTemplate("summon to {ZONE}, {cost} please. {other} stays")
+        yell("WTB summon to Badlands", "Middle2-Realm", "MAGE")
+        card.scripts.OnClick(card, "MiddleButton")
+        check("custom template", whispers[2] and whispers[2][1] == "summon to Badlands, 5g please. {other} stays",
+            whispers[2] and whispers[2][1])
+        ns.Offer.SetTemplate("")
+
+        -- The sample card never invites or whispers anyone.
+        A:Test()
+        card.scripts.OnClick(card, "MiddleButton")
+        A:Test()
+        card.scripts.OnClick(card, "LeftButton")
+        check("example card: no invite/whisper", #invited == 3 and #whispers == 2 and not A:Shown(), #invited .. "/" .. #whispers .. "/" .. tostring(A:Shown()))
+        ns.Offer.SetPrice("Badlands", nil)
+        C_ChatInfo.SendChatMessage = nil
+        C_PartyInfo = nil
+    end
 
     -- "nvm got one" takes the request (and its card) away.
     yell("WTB summon to Badlands", "Seventh-Realm", "MAGE")
@@ -830,6 +896,119 @@ do
         ns.Settings:Toggle(); ns.Settings:Toggle()
     end)
     check("alert test + slash", ok, err)
+
+    -- Prices and the whisper template.
+    do
+        local O = ns.Offer
+        local function parsed(t) local okP, c = O.ParseGold(t); return okP and (c or "nil") or "bad" end
+        check("gold: bare number", parsed("5") == 50000 and parsed(" 2.5 ") == 25000, parsed("2.5"))
+        check("gold: g/s and free", parsed("1g50s") == 15000 and parsed("50s") == 5000 and parsed("free") == 0)
+        check("gold: blank is none", parsed("") == "nil" and parsed("   ") == "nil")
+        check("gold: junk rejected", parsed("lots") == "bad" and parsed("-3") == "bad" and parsed("5000") == "bad")
+        check("gold format", O.FormatGold(15000) == "1g50s" and O.FormatGold(50000) == "5g" and O.FormatGold(0) == "free")
+        check("no price: tips", O.PriceFor("Badlands") == nil and O.CostText("Badlands") == "tips")
+        O.SetPrice(nil, 20000)
+        check("default price applies", O.CostText("Badlands") == "2g" and select(2, O.PriceFor("Badlands")) == "default")
+        O.SetPrice("Badlands", 0)
+        check("zone price beats default (free)", O.CostText("Badlands") == "free" and O.CostText("Tanaris") == "2g")
+        check("unknown zone in template", O.Fill("to {zone}", nil) == "to my location")
+        O.SetTemplate("a|cffff0000b" .. string.char(10) .. "c")
+        check("template cleaned", O.Template() == "acffff0000b c", O.Template())
+        O.SetTemplate(O.DEFAULT_WHISPER)
+        check("default template not stored", ns.db.settings.summonWhisper == nil)
+        O.SetPrice("Badlands", nil); O.SetPrice(nil, nil)
+
+        -- /ts price
+        SlashCmdList.TRAVELSHARE("price 3g")
+        check("/ts price sets this zone", ns.db.settings.summonPrices.Badlands == 30000)
+        SlashCmdList.TRAVELSHARE("price default 1.5")
+        check("/ts price default", ns.db.settings.summonPriceDefault == 15000)
+        SlashCmdList.TRAVELSHARE("price nonsense")
+        check("/ts price rejects junk", ns.db.settings.summonPrices.Badlands == 30000)
+        SlashCmdList.TRAVELSHARE("price")
+        SlashCmdList.TRAVELSHARE("price clear")
+        SlashCmdList.TRAVELSHARE("price default clear")
+        check("/ts price clear", ns.db.settings.summonPrices.Badlands == nil and ns.db.settings.summonPriceDefault == nil)
+    end
+
+    -- Whisper & prices window.
+    ok, err = pcall(function()
+        local sell = ns.SellUI:Frame()
+        if not sell:IsShown() then ns.SellUI:Toggle() end
+        ns.SellUI.offerButton.scripts.OnClick(ns.SellUI.offerButton)
+        local f = ns.OfferUI:Frame()
+        assert(f and f:IsShown(), "offer window opens from Sell Summons")
+        local wbox, here, other = ns.OfferUI:Boxes()
+        local function typeInto(box, text)
+            if box.scripts.OnEditFocusGained then box.scripts.OnEditFocusGained(box) end
+            rawset(box, "GetText", function() return text end)
+            if box.scripts.OnTextChanged then box.scripts.OnTextChanged(box, true) end
+            box.scripts.OnEditFocusLost(box)
+            rawset(box, "GetText", nil)
+        end
+        typeInto(wbox, "{zone} summon {cost}")
+        assert(ns.Offer.Template() == "{zone} summon {cost}", "template saved")
+        typeInto(here, "4")
+        assert(ns.db.settings.summonPrices.Badlands == 40000, "zone price saved")
+        assert(ns.Offer.Text() == "Badlands summon 4g", ns.Offer.Text())
+        typeInto(other, "2g50s")
+        assert(ns.db.settings.summonPriceDefault == 25000, "other price saved")
+        typeInto(other, "not a price")
+        assert(ns.db.settings.summonPriceDefault == 25000, "bad price ignored")
+        -- A price typed while you change zone goes to the zone you started in.
+        here.scripts.OnEditFocusGained(here)
+        zone = "Tanaris"
+        rawset(here, "GetText", function() return "7" end)
+        here.scripts.OnEditFocusLost(here)
+        rawset(here, "GetText", nil)
+        assert(ns.db.settings.summonPrices.Badlands == 70000 and ns.db.settings.summonPrices.Tanaris == nil,
+            "price kept with the zone it was typed in")
+        zone = "Badlands"
+        -- Escape puts the saved value back without saving.
+        here.scripts.OnEditFocusGained(here)
+        here.scripts.OnEscapePressed(here)
+        here.scripts.OnEditFocusLost(here)
+        assert(ns.db.settings.summonPrices.Badlands == 70000, "escape doesn't save")
+        -- Zone list with remove buttons.
+        ns.Offer.SetPrice("Tanaris", 10000)
+        local rows = ns.OfferUI:ZoneRows()
+        assert(rows[1]:IsShown() and rawget(rows[1], "zoneName") == "Badlands" and rows[2]:IsShown()
+            and not rows[3]:IsShown(), "zone rows")
+        local rm = rawget(rows[2], "remove")
+        rawset(rm, "GetParent", function() return rows[2] end)
+        rm.scripts.OnClick(rm)
+        assert(ns.db.settings.summonPrices.Tanaris == nil and not rows[2]:IsShown(), "remove zone price")
+        ns.SellUI:Refresh()
+        SlashCmdList.TRAVELSHARE("offer")
+        assert(not f:IsShown(), "/ts offer toggles")
+        ns.Offer.SetTemplate(nil); ns.Offer.SetPrice("Badlands", nil); ns.Offer.SetPrice(nil, nil)
+    end)
+    check("offer window", ok, err)
+
+    -- Requests shared by a guildmate: listed with who heard them; recent ones alert, stale ones don't.
+    do
+        A.Hide()
+        alerts.allZones = true; ns.SetAlertsEnabled(true)
+        clock = clock + 400
+        ns.Requests:UpsertRemote({ buyer = "Remote-Realm", dests = { "KARGATH" }, msg = "WTB summon kargath",
+            seenAt = time() - 5, zone = "Orgrimmar", channel = "T", source = "Mate-Realm" })
+        check("remote request listed", ns.Requests:Get("Remote-Realm") ~= nil)
+        check("remote request alerts", A:Shown() and rawget(A:Card(), "req").buyer == "Remote-Realm")
+        A.Hide()
+        ns.Requests:UpsertRemote({ buyer = "Stale-Realm", dests = { "KARGATH" }, msg = "WTB summon kargath",
+            seenAt = time() - 300, source = "Mate-Realm" })
+        check("stale remote request: no alert", ns.Requests:Get("Stale-Realm") ~= nil and not A:Shown())
+        check("why: heard by a guildmate", (A:Why(ns.Requests:Get("Stale-Realm")) or ""):find("Mate heard it", 1, true) ~= nil,
+            A:Why(ns.Requests:Get("Stale-Realm")))
+        local okRow, errRow = pcall(function()
+            ns.SellUI:Refresh()
+            for _, row in ipairs(ns.SellUI:Rows()) do
+                if rawget(row, "req") then row.scripts.OnEnter(row); row.scripts.OnLeave(row) end
+            end
+        end)
+        check("remote rows render", okRow, errRow)
+        alerts.allZones = false
+    end
 
     alerts.allZones = false
     GetRealZoneText = realZone

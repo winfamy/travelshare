@@ -3,8 +3,10 @@
 -- A small card near the top-centre of the screen: icon, the asker's name and one detail line.
 -- It fades in, stays for a while (longer if you hover it), fades out, plays a sound and flashes
 -- the taskbar icon. The same player isn't alerted again for a few minutes.
---   Left-click   whisper them        Right-click        dismiss
---   Shift-right  no more alerts this session            Drag        move it
+--   Left-click   invite them         Middle-click       whisper your offer + invite
+--   Right-click  dismiss             Shift-right-click  no more alerts this session
+--   Drag         move it
+-- The whisper and your price per zone are set in Sell Summons > Whisper & prices (Offer.lua).
 
 local _, ns = ...
 
@@ -19,6 +21,7 @@ local GLOW = 3
 local FADE = 0.3
 local DEFAULT_Y = 260
 local AGAIN_AFTER = 300                 -- seconds before the same player can alert again
+local REMOTE_FRESH = 120                -- a guildmate's request older than this doesn't alert
 local ICON_SUMMON = "Interface\\Icons\\Spell_Shadow_Twilight"
 local DOT = "  \194\183  "              -- middle dot
 
@@ -54,6 +57,9 @@ function Alert:Why(r)
     local zone, sub = ns.Requests.PlayerZone()
     if not zone then return "your zone isn't known yet" end
     if not (a.allZones or a.zones[zone] == true) then return "alerts aren't on in " .. zone end
+    if r.source and time() - r.seenAt > REMOTE_FRESH then
+        return ns.ShortName(r.source) .. " heard it " .. ns.FormatAge(time() - r.seenAt) .. " ago"
+    end
     if a.onlyHere and not ns.Requests.WantsZone(r, zone, sub) then
         return "it isn't to " .. zone .. " (\"Only requests to the zone I'm in\" is on)"
     end
@@ -113,9 +119,14 @@ local function tooltip(self)
     local cr, cg, cb = ns.UI.Util.classColor(r.class)
     GameTooltip:AddLine(ns.ShortName(r.buyer), cr, cg, cb)
     if r.msg and r.msg ~= "" then GameTooltip:AddLine("\"" .. r.msg .. "\"", 1, 1, 1, true) end
+    if r.source then
+        GameTooltip:AddLine("Heard by " .. ns.ShortName(r.source), C.muted[1], C.muted[2], C.muted[3])
+    end
     GameTooltip:AddLine(" ")
     local a = C.accent
-    GameTooltip:AddLine("Left-click: whisper", a[1], a[2], a[3])
+    GameTooltip:AddLine("Left-click: invite", a[1], a[2], a[3])
+    GameTooltip:AddLine("Middle-click: whisper + invite", a[1], a[2], a[3])
+    GameTooltip:AddLine("\"" .. ns.Offer.Text() .. "\"", C.muted[1], C.muted[2], C.muted[3], true)
     GameTooltip:AddLine("Right-click: dismiss", a[1], a[2], a[3])
     GameTooltip:AddLine("Shift-right-click: no more alerts this session", a[1], a[2], a[3])
     GameTooltip:AddLine("Drag: move", C.muted[1], C.muted[2], C.muted[3])
@@ -135,7 +146,16 @@ local function onClick(self, button)
             hide()
         end
     elseif r then
-        ns.UI.Util.whisper(r.buyer)
+        local whisper = button == "MiddleButton"
+        if r.example then
+            -- The sample card: show what would happen instead of inviting a made-up player.
+            ns.Print(whisper and ("Example: would whisper \"" .. ns.Offer.Text() .. "\" and invite.")
+                or "Example: would invite the player.")
+        elseif whisper then
+            ns.Offer.WhisperAndInvite(r.buyer)
+        else
+            ns.Offer.Invite(r.buyer)
+        end
         hide()
     end
 end
@@ -154,7 +174,7 @@ local function build()
     card = CreateFrame("Button", "TravelShareAlert", holder)
     card:SetSize(W, H)
     card:SetPoint("CENTER")
-    card:RegisterForClicks("LeftButtonUp", "RightButtonUp")
+    card:RegisterForClicks("LeftButtonUp", "MiddleButtonUp", "RightButtonUp")
     card:RegisterForDrag("LeftButton")
 
     -- Soft glow in the summon colour, just outside the card.
@@ -259,6 +279,7 @@ local function paint(r)
     if r.price or r.priceText then parts[#parts + 1] = "Offering " .. ns.UI.Util.priceString(r) end
     if r.channel and ns.CHANNEL_NAMES[r.channel] then parts[#parts + 1] = ns.CHANNEL_NAMES[r.channel] end
     if r.zone then parts[#parts + 1] = r.zone end
+    if r.source then parts[#parts + 1] = "via " .. ns.ShortName(r.source) end
     card.detail:SetText(#parts > 0 and table.concat(parts, DOT) or "Wants a summon")
 end
 

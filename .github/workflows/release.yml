@@ -1,7 +1,7 @@
 name: Release
 
 # Push a tag that matches the .toc version to publish a release:
-#   git tag v1.0.2 && git push origin v1.0.2
+#   git tag v1.0.3 && git push origin v1.0.3
 on:
   push:
     tags: ["v*"]
